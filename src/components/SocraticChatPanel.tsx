@@ -70,10 +70,14 @@ export function SocraticChatPanel({
     setIsBusy503(false);
     setSending(true);
 
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(() => controller.abort(), 25000);
+
     try {
       const res = await fetch('/api/mentor-chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
         body: JSON.stringify({
           message: cleanMessage,
           history: historyToSend,
@@ -98,9 +102,32 @@ export function SocraticChatPanel({
         }
       }
 
-      if (res.status === 503 || data.code === 'MENTOR_BUSY') {
+      if (data.code === 'MISSING_API_KEY') {
+        setIsBusy503(false);
+        setErrorMsg('Falta la llave: agrega GEMINI_API_KEY en las Variables de Entorno de Vercel.');
+        setLastFailedPrompt({
+          message: cleanMessage,
+          historySnapshot: historyToSend,
+        });
+        return;
+      }
+
+      if (data.code === 'INVALID_API_KEY') {
+        setIsBusy503(false);
+        setErrorMsg(
+          data.error ||
+            'La llave GEMINI_API_KEY no es válida. Revísala en las Variables de Entorno de Vercel.'
+        );
+        setLastFailedPrompt({
+          message: cleanMessage,
+          historySnapshot: historyToSend,
+        });
+        return;
+      }
+
+      if (res.status === 503 || res.status === 429 || data.code === 'MENTOR_BUSY') {
         setIsBusy503(true);
-        setErrorMsg('El mentor está ocupado, intenta en 1 minuto');
+        setErrorMsg(data.error || 'El mentor está ocupado, intenta en 1 minuto');
         setLastFailedPrompt({
           message: cleanMessage,
           historySnapshot: historyToSend,
@@ -131,14 +158,20 @@ export function SocraticChatPanel({
       };
 
       await onMessagesSaved([...historyWithStudent, mentorMsg]);
-    } catch {
-      setIsBusy503(true);
-      setErrorMsg('El mentor está ocupado, intenta en 1 minuto');
+    } catch (err: unknown) {
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        setIsBusy503(false);
+        setErrorMsg('El mentor tardó demasiado en responder. Intenta de nuevo.');
+      } else {
+        setIsBusy503(true);
+        setErrorMsg('El mentor está ocupado, intenta en 1 minuto');
+      }
       setLastFailedPrompt({
         message: cleanMessage,
         historySnapshot: historyToSend,
       });
     } finally {
+      window.clearTimeout(timeoutId);
       setSending(false);
     }
   };
