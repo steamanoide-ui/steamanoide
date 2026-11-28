@@ -4,6 +4,7 @@ import express from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI, ThinkingLevel } from '@google/genai';
+import { CLASS_ACCESS_CODE } from './src/constants/steamConfig.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -95,9 +96,9 @@ app.post('/api/auth/verify-student', (req, res) => {
     return;
   }
 
-  const expectedClassCode = (process.env.STEAM_ACCESS_CODE || 'STEAM-2026').trim().toUpperCase();
-  if (cleanCode && cleanCode !== expectedClassCode) {
-    res.status(401).json({ error: 'Código de clase incorrecto. Verifica el código STEAM-2026 con tu profe.' });
+  const expectedClassCode = (process.env.STEAM_ACCESS_CODE || CLASS_ACCESS_CODE).trim().toUpperCase();
+  if (!cleanCode || cleanCode !== expectedClassCode) {
+    res.status(401).json({ error: 'Clave incorrecta, pídesela a tu profe' });
     return;
   }
 

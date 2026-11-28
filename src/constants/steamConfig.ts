@@ -1,5 +1,8 @@
 import type { GroupTheme, StageDefinition } from '../types';
 
+// Para cambiar la clave de clase, solo hay que cambiar este texto.
+export const CLASS_ACCESS_CODE = "STEAM-2026";
+
 export const GROUP_THEMES: GroupTheme[] = [
   {
     numero: 1,

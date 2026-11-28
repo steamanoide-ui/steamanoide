@@ -9,7 +9,7 @@ import {
   UserPlus,
   Users,
 } from 'lucide-react';
-import { GROUP_THEMES } from '../constants/steamConfig';
+import { CLASS_ACCESS_CODE, GROUP_THEMES } from '../constants/steamConfig';
 import type { GrupoRecord, SupabaseStatus } from '../types';
 import { SupabaseSetupBanner } from './SupabaseSetupBanner';
 
@@ -48,7 +48,7 @@ export function LoginView({
   const [nombre, setNombre] = useState('');
   const [grado, setGrado] = useState('10_5');
   const [grupoNumero, setGrupoNumero] = useState<number>(1);
-  const [codigoClase, setCodigoClase] = useState('STEAM-2026');
+  const [codigoClase, setCodigoClase] = useState('');
   const [codigoGrupoJoin, setCodigoGrupoJoin] = useState('');
 
   const [createdCode, setCreatedCode] = useState<string>('');
@@ -65,6 +65,10 @@ export function LoginView({
   const handleSubmitCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
+    if (codigoClase.trim().toUpperCase() !== CLASS_ACCESS_CODE.trim().toUpperCase()) {
+      setError('Clave incorrecta, pídesela a tu profe');
+      return;
+    }
     setLoading(true);
     try {
       const result = await onCreateCodedGroup({
@@ -299,16 +303,16 @@ export function LoginView({
                             htmlFor="class-code"
                             className="mb-1.5 block text-sm font-semibold text-slate-800"
                           >
-                            Código de clase
+                            Clave de clase
                           </label>
                           <input
                             id="class-code"
-                            type="text"
+                            type="password"
                             required
                             value={codigoClase}
                             onChange={(e) => setCodigoClase(e.target.value)}
-                            placeholder="STEAM-2026"
-                            className="w-full min-h-[48px] rounded-xl border border-slate-300 bg-white px-4 font-mono text-base uppercase text-slate-900 focus:border-slate-900 focus:outline-none"
+                            placeholder="Ingresa la clave de clase"
+                            className="w-full min-h-[48px] rounded-xl border border-slate-300 bg-white px-4 font-mono text-base text-slate-900 focus:border-slate-900 focus:outline-none"
                           />
                         </div>
                       </div>
