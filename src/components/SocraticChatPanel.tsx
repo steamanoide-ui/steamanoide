@@ -89,10 +89,13 @@ export function SocraticChatPanel({
       });
 
       let data: { reply?: string; error?: string; code?: string } = {};
-      try {
-        data = await res.json();
-      } catch {
-        data = {};
+      const contentType = res.headers.get('content-type') || '';
+      if (contentType.includes('application/json')) {
+        try {
+          data = await res.json();
+        } catch {
+          data = {};
+        }
       }
 
       if (res.status === 503 || data.code === 'MENTOR_BUSY') {

@@ -470,11 +470,15 @@ export async function ensureGrupoRecord(
   grupoNumero: number,
   grupoId?: string | number
 ): Promise<GrupoRecord> {
-  if (grupoId !== undefined && grupoId !== null) {
+  if (
+    grupoId !== undefined &&
+    grupoId !== null &&
+    (typeof grupoId === 'number' || /^\d+$/.test(String(grupoId)))
+  ) {
     const { data: byId } = await supabase
       .from('grupos')
       .select('*')
-      .eq('id', grupoId)
+      .eq('id', Number(grupoId))
       .maybeSingle();
     if (byId) return byId as GrupoRecord;
   }

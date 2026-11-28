@@ -1,8 +1,6 @@
 import { useState } from 'react';
 import {
   ArrowRight,
-  Check,
-  Copy,
   GraduationCap,
   KeyRound,
   Sparkles,
@@ -28,7 +26,6 @@ interface LoginViewProps {
     nombre: string;
     codigoGrupo: string;
   }) => Promise<void>;
-  onEnterCreatedGroup: () => void;
   onTeacherLogin: (nombre: string) => void;
 }
 
@@ -39,7 +36,6 @@ export function LoginView({
   onRetrySupabase,
   onCreateCodedGroup,
   onJoinGroupByCode,
-  onEnterCreatedGroup,
   onTeacherLogin,
 }: LoginViewProps) {
   const [roleMode, setRoleMode] = useState<'student' | 'teacher'>('student');
@@ -50,9 +46,6 @@ export function LoginView({
   const [grupoNumero, setGrupoNumero] = useState<number>(1);
   const [codigoClase, setCodigoClase] = useState('');
   const [codigoGrupoJoin, setCodigoGrupoJoin] = useState('');
-
-  const [createdCode, setCreatedCode] = useState<string>('');
-  const [copiedCode, setCopiedCode] = useState(false);
 
   const [teacherName, setTeacherName] = useState('Profe STEAM');
   const [loading, setLoading] = useState(false);
@@ -71,13 +64,12 @@ export function LoginView({
     }
     setLoading(true);
     try {
-      const result = await onCreateCodedGroup({
+      await onCreateCodedGroup({
         nombre,
         grado,
         grupoNumero,
         codigo: codigoClase,
       });
-      setCreatedCode(result.codigoGrupo);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'No se pudo crear el grupo.');
     } finally {
@@ -98,17 +90,6 @@ export function LoginView({
       setError(err instanceof Error ? err.message : 'No se pudo unir al grupo.');
     } finally {
       setLoading(false);
-    }
-  };
-
-  const handleCopyCode = async () => {
-    if (!createdCode) return;
-    try {
-      await navigator.clipboard.writeText(createdCode);
-      setCopiedCode(true);
-      setTimeout(() => setCopiedCode(false), 2000);
-    } catch {
-      // ignore clipboard error
     }
   };
 
@@ -181,50 +162,7 @@ export function LoginView({
             </div>
 
             {roleMode === 'student' ? (
-              createdCode ? (
-                <div className="space-y-5 rounded-2xl border border-emerald-200 bg-emerald-50/70 p-5">
-                  <div className="space-y-1">
-                    <p className="text-xs font-bold uppercase tracking-wide text-emerald-700">
-                      Grupo creado en Supabase
-                    </p>
-                    <h2 className="font-display text-xl font-extrabold text-slate-900">
-                      Comparte este código con tu equipo
-                    </h2>
-                    <p className="text-sm text-slate-600">
-                      Tus compañeros solo deben escribir su nombre y este código único para unirse sin duplicar el grupo.
-                    </p>
-                  </div>
-
-                  <div className="flex items-center justify-between gap-3 rounded-xl border border-emerald-300 bg-white px-4 py-3.5">
-                    <span className="font-mono text-xl sm:text-2xl font-extrabold tracking-wider text-slate-900">
-                      {createdCode}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={handleCopyCode}
-                      className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-bold text-slate-800 hover:bg-slate-100"
-                    >
-                      {copiedCode ? (
-                        <Check className="h-4 w-4 text-emerald-600" />
-                      ) : (
-                        <Copy className="h-4 w-4" />
-                      )}
-                      {copiedCode ? 'Copiado' : 'Copiar'}
-                    </button>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={onEnterCreatedGroup}
-                    style={{ backgroundColor: selectedTheme.hex }}
-                    className="flex w-full min-h-[50px] items-center justify-center gap-2 rounded-xl px-5 py-3 text-base font-bold text-white shadow-sm hover:opacity-95 transition-opacity"
-                  >
-                    <span>Ir a mi Etapa 1</span>
-                    <ArrowRight className="h-5 w-5" />
-                  </button>
-                </div>
-              ) : (
-                <div className="space-y-5">
+              <div className="space-y-5">
                   {/* Create Group vs Join with Code */}
                   <div className="grid grid-cols-2 gap-2">
                     <button
@@ -442,7 +380,6 @@ export function LoginView({
                     </form>
                   )}
                 </div>
-              )
             ) : (
               <form onSubmit={handleSubmitTeacher} className="space-y-5">
                 <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 text-sm text-slate-700 leading-relaxed">
