@@ -104,7 +104,9 @@ export function SocraticChatPanel({
 
       if (data.code === 'MISSING_API_KEY') {
         setIsBusy503(false);
-        setErrorMsg('Falta la llave: agrega GEMINI_API_KEY en las Variables de Entorno de Vercel.');
+        setErrorMsg(
+          'Falta la llave: configura GROQ_API_KEY o GEMINI_API_KEY en Vercel > Settings > Environment Variables.'
+        );
         setLastFailedPrompt({
           message: cleanMessage,
           historySnapshot: historyToSend,
@@ -116,7 +118,7 @@ export function SocraticChatPanel({
         setIsBusy503(false);
         setErrorMsg(
           data.error ||
-            'La llave GEMINI_API_KEY no es válida. Revísala en las Variables de Entorno de Vercel.'
+            'La llave de API no es válida. Revísala en Vercel > Settings > Environment Variables.'
         );
         setLastFailedPrompt({
           message: cleanMessage,

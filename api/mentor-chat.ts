@@ -12,12 +12,18 @@ interface ApiResponse {
   setHeader: (name: string, value: string) => void;
 }
 
-function getGeminiClient(): GoogleGenAI | null {
-  const rawKey = process.env.GEMINI_API_KEY;
-  const apiKey = typeof rawKey === 'string' ? rawKey.trim() : '';
-  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
-    return null;
-  }
+function getApiKeys(): { groqKey: string; geminiKey: string } {
+  const rawGroq = process.env.GROQ_API_KEY;
+  const groqKey = typeof rawGroq === 'string' ? rawGroq.trim() : '';
+
+  const rawGemini = process.env.GEMINI_API_KEY;
+  const geminiTrimmed = typeof rawGemini === 'string' ? rawGemini.trim() : '';
+  const geminiKey = geminiTrimmed && geminiTrimmed !== 'MY_GEMINI_API_KEY' ? geminiTrimmed : '';
+
+  return { groqKey, geminiKey };
+}
+
+function getGeminiClient(apiKey: string): GoogleGenAI {
   return new GoogleGenAI({
     apiKey,
     httpOptions: {
@@ -59,6 +65,8 @@ function isInvalidApiKeyError(err: unknown): boolean {
     msg.includes('api_key_invalid') ||
     msg.includes('api key not valid') ||
     msg.includes('invalid api key') ||
+    msg.includes('invalid_api_key') ||
+    anyErr.status === 401 ||
     (anyErr.status === 403 && msg.includes('permission_denied'))
   );
 }
@@ -76,6 +84,74 @@ function parseBody(rawBody: unknown): Record<string, unknown> {
   return typeof rawBody === 'object' ? (rawBody as Record<string, unknown>) : {};
 }
 
+async function callGroqMentor(params: {
+  groqKey: string;
+  systemInstruction: string;
+  history: Array<{ rol: 'student' | 'mentor'; mensaje: string }>;
+  cleanMessage: string;
+}): Promise<{ status: number; reply?: string; code?: string; error?: string }> {
+  const groqMessages = [
+    { role: 'system', content: params.systemInstruction },
+    ...params.history.map((item) => ({
+      role: item.rol === 'mentor' ? 'assistant' : 'user',
+      content: String(item.mensaje).slice(0, 1200),
+    })),
+    { role: 'user', content: params.cleanMessage },
+  ];
+
+  const groqRes = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${params.groqKey}`,
+    },
+    body: JSON.stringify({
+      model: 'llama-3.3-70b-versatile',
+      messages: groqMessages,
+      temperature: 0.6,
+      max_tokens: 320,
+    }),
+  });
+
+  if (groqRes.status === 401 || groqRes.status === 403) {
+    return {
+      status: 401,
+      code: 'INVALID_API_KEY',
+      error: 'La llave GROQ_API_KEY no es válida. Revísala en Vercel > Settings > Environment Variables.',
+    };
+  }
+
+  if (groqRes.status === 429 || groqRes.status === 503) {
+    return {
+      status: 503,
+      code: 'MENTOR_BUSY',
+      error: 'El mentor está ocupado, intenta en 1 minuto',
+    };
+  }
+
+  if (!groqRes.ok) {
+    return {
+      status: 500,
+      error: 'No pudimos conectar con el mentor en este momento. Intenta nuevamente.',
+    };
+  }
+
+  const groqJson = (await groqRes.json()) as {
+    choices?: Array<{ message?: { content?: string } }>;
+  };
+  const reply = groqJson?.choices?.[0]?.message?.content?.trim();
+
+  if (!reply) {
+    return {
+      status: 503,
+      code: 'MENTOR_BUSY',
+      error: 'El mentor está ocupado, intenta en 1 minuto',
+    };
+  }
+
+  return { status: 200, reply };
+}
+
 export default async function handler(req: ApiRequest, res: ApiResponse) {
   if (req.method === 'OPTIONS') {
     res.status(204).end();
@@ -88,8 +164,8 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
   }
 
   try {
-    const ai = getGeminiClient();
-    if (!ai) {
+    const { groqKey, geminiKey } = getApiKeys();
+    if (!groqKey && !geminiKey) {
       res.status(500).json({
         code: 'MISSING_API_KEY',
         error: 'Falta la llave',
@@ -117,7 +193,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       return;
     }
 
-    const safeHistory = Array.isArray(history)
+    const rawHistory = Array.isArray(history)
       ? history
           .slice(-14)
           .filter(
@@ -128,10 +204,6 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
               ((item as { rol?: unknown }).rol === 'student' ||
                 (item as { rol?: unknown }).rol === 'mentor')
           )
-          .map((item) => ({
-            role: item.rol === 'mentor' ? 'model' : 'user',
-            parts: [{ text: String(item.mensaje).slice(0, 1200) }],
-          }))
       : [];
 
     const draftSnippet =
@@ -186,8 +258,32 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
           `- Borrador actual del grupo: "${draftSnippet}"`,
         ].join('\n');
 
+    if (groqKey) {
+      const groqResult = await callGroqMentor({
+        groqKey,
+        systemInstruction,
+        history: rawHistory,
+        cleanMessage,
+      });
+
+      if (groqResult.reply) {
+        res.status(200).json({ reply: groqResult.reply });
+        return;
+      }
+
+      res.status(groqResult.status).json({
+        ...(groqResult.code ? { code: groqResult.code } : {}),
+        error: groqResult.error || 'No pudimos conectar con el mentor en este momento.',
+      });
+      return;
+    }
+
+    const ai = getGeminiClient(geminiKey);
     const contents = [
-      ...safeHistory,
+      ...rawHistory.map((item) => ({
+        role: item.rol === 'mentor' ? 'model' : 'user',
+        parts: [{ text: String(item.mensaje).slice(0, 1200) }],
+      })),
       {
         role: 'user',
         parts: [{ text: cleanMessage }],
@@ -222,7 +318,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     if (isInvalidApiKeyError(err)) {
       res.status(401).json({
         code: 'INVALID_API_KEY',
-        error: 'La llave GEMINI_API_KEY no es válida. Revísala en las variables de entorno de Vercel.',
+        error: 'La llave de API configurada no es válida. Revísala en Vercel > Settings > Environment Variables.',
       });
       return;
     }
