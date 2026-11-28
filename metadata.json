@@ -1,0 +1,6 @@
+{
+  "name": "STEAMANOIDE",
+  "description": "Plataforma educativa STEAM para estudiantes de secundaria con ruta de 7 etapas, mentor socrático y panel docente conectado a Supabase.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
