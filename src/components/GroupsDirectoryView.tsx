@@ -80,13 +80,15 @@ export function GroupsDirectoryView({
             if (card.id !== undefined) {
               return String(a.grupo_id) === String(card.id) && !a.codigo;
             }
-            return a.grupo_numero === card.numero && !a.codigo?.includes('-G');
+            return (
+              a.grupo_numero === card.numero && !/-[EG][1-9]-/i.test(a.codigo || '')
+            );
           });
           const groupStages = etapas.filter((e) =>
             card.codigo_grupo
-              ? e.codigo_grupo === card.codigo_grupo || String(e.grupo_id) === String(card.id)
+              ? e.codigo_grupo?.toUpperCase() === card.codigo_grupo.toUpperCase()
               : card.id !== undefined
-              ? String(e.grupo_id) === String(card.id) ||
+              ? (String(e.grupo_id) === String(card.id) && !e.codigo_grupo) ||
                 (!e.codigo_grupo && e.grupo_numero === card.numero)
               : !e.codigo_grupo && e.grupo_numero === card.numero
           );

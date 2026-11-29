@@ -99,12 +99,25 @@ export function GroupWorkspaceView({
     return !a.codigo && a.grupo_numero === grupoNumero;
   });
 
+  const memberNamesSet = new Set(
+    members.map((m) => m.nombre.trim().toLowerCase())
+  );
+
   const groupEtapas = etapas.filter((e) => {
-    if (activeCode && e.codigo_grupo) {
-      return e.codigo_grupo === activeCode;
+    if (activeCode) {
+      if (e.codigo_grupo) {
+        return e.codigo_grupo.toUpperCase() === activeCode.toUpperCase();
+      }
+      const owner = (e.alumno_nombre || e.creado_por || e.ultimo_editor || '')
+        .trim()
+        .toLowerCase();
+      if (owner && memberNamesSet.has(owner)) {
+        return e.grupo_numero === grupoNumero;
+      }
+      return false;
     }
     if (activeGrupoId !== undefined && e.grupo_id !== null && e.grupo_id !== undefined) {
-      return String(e.grupo_id) === String(activeGrupoId);
+      return String(e.grupo_id) === String(activeGrupoId) && !e.codigo_grupo;
     }
     return !e.codigo_grupo && e.grupo_numero === grupoNumero;
   });
@@ -512,7 +525,7 @@ export function GroupWorkspaceView({
                   }}
                   className="min-h-[40px] min-w-[40px] rounded-xl border px-2.5 font-display text-xs font-bold tabular-nums transition-transform active:scale-95"
                 >
-                  G{gTheme.numero}
+                  E{gTheme.numero}
                 </button>
               );
             })}

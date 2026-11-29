@@ -25,12 +25,21 @@ export const GRADE_OPTIONS = [
   'PRUEBA_2',
 ] as const;
 
+export function formatGradoGG_G(raw: string): string {
+  const clean = raw.trim().toUpperCase().replace(/\s+/g, '_').replace(/-/g, '_');
+  const singleDigitMatch = clean.match(/^(\d)_([A-Z0-9]+)$/);
+  if (singleDigitMatch) {
+    return `0${singleDigitMatch[1]}_${singleDigitMatch[2]}`;
+  }
+  return clean;
+}
+
 export const MAX_STUDENTS_PER_GROUP = 4;
 
 export const GROUP_THEMES: GroupTheme[] = [
   {
     numero: 1,
-    nombreDefault: 'Grupo 1',
+    nombreDefault: 'Equipo 1',
     colorName: 'Azul Cobalto',
     hex: '#2563EB',
     hexDark: '#1D4ED8',
@@ -42,7 +51,7 @@ export const GROUP_THEMES: GroupTheme[] = [
   },
   {
     numero: 2,
-    nombreDefault: 'Grupo 2',
+    nombreDefault: 'Equipo 2',
     colorName: 'Verde Esmeralda',
     hex: '#059669',
     hexDark: '#047857',
@@ -54,7 +63,7 @@ export const GROUP_THEMES: GroupTheme[] = [
   },
   {
     numero: 3,
-    nombreDefault: 'Grupo 3',
+    nombreDefault: 'Equipo 3',
     colorName: 'Naranja Coral',
     hex: '#EA580C',
     hexDark: '#C2410C',
@@ -66,7 +75,7 @@ export const GROUP_THEMES: GroupTheme[] = [
   },
   {
     numero: 4,
-    nombreDefault: 'Grupo 4',
+    nombreDefault: 'Equipo 4',
     colorName: 'Violeta Índigo',
     hex: '#7C3AED',
     hexDark: '#6D28D9',
@@ -78,7 +87,7 @@ export const GROUP_THEMES: GroupTheme[] = [
   },
   {
     numero: 5,
-    nombreDefault: 'Grupo 5',
+    nombreDefault: 'Equipo 5',
     colorName: 'Rosa Magenta',
     hex: '#DB2777',
     hexDark: '#BE185D',
@@ -90,7 +99,7 @@ export const GROUP_THEMES: GroupTheme[] = [
   },
   {
     numero: 6,
-    nombreDefault: 'Grupo 6',
+    nombreDefault: 'Equipo 6',
     colorName: 'Turquesa Cian',
     hex: '#0891B2',
     hexDark: '#0E7490',
@@ -102,7 +111,7 @@ export const GROUP_THEMES: GroupTheme[] = [
   },
   {
     numero: 7,
-    nombreDefault: 'Grupo 7',
+    nombreDefault: 'Equipo 7',
     colorName: 'Ámbar Solar',
     hex: '#D97706',
     hexDark: '#B45309',
@@ -114,7 +123,7 @@ export const GROUP_THEMES: GroupTheme[] = [
   },
   {
     numero: 8,
-    nombreDefault: 'Grupo 8',
+    nombreDefault: 'Equipo 8',
     colorName: 'Rojo Carmesí',
     hex: '#DC2626',
     hexDark: '#B91C1C',
@@ -126,7 +135,7 @@ export const GROUP_THEMES: GroupTheme[] = [
   },
   {
     numero: 9,
-    nombreDefault: 'Grupo 9 - Pruebas Profe',
+    nombreDefault: 'Equipo 9 - Pruebas Profe',
     colorName: 'Gris Grafito',
     hex: '#334155',
     hexDark: '#1E293B',
@@ -172,7 +181,7 @@ export const STAGES: StageDefinition[] = [
     actividades: [
       { id: 'm1', label: 'Subir tu propuesta individual basada en tu problema de Etapa 1.' },
       { id: 'm2', label: 'Revisar en el muro del grupo las propuestas de tus compañeros.' },
-      { id: 'm3', label: 'Votar por la propuesta del grupo (sin votar por la tuya propia).' },
+      { id: 'm3', label: 'Votar en la votación abierta del grupo (puedes votar por cualquier propuesta, incluso la tuya).' },
     ],
     preguntasGuia: [
       '¿Qué propuesta resuelve mejor el problema y sí se puede construir en el colegio?',

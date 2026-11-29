@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import {
   CLASS_ACCESS_CODE,
+  formatGradoGG_G,
   GRADE_OPTIONS,
   GROUP_THEMES,
 } from '../constants/steamConfig';
@@ -62,10 +63,16 @@ export function LoginView({
   const [documento, setDocumento] = useState('');
   const [nombre, setNombre] = useState('');
   const [grado, setGrado] = useState<string>(GRADE_OPTIONS[0]);
+  const [customGrado, setCustomGrado] = useState('');
   const [correo, setCorreo] = useState('');
   const [grupoNumero, setGrupoNumero] = useState<number>(1);
   const [codigoClase, setCodigoClase] = useState('');
   const [codigoGrupoJoin, setCodigoGrupoJoin] = useState('');
+
+  const effectiveGrado =
+    grado === 'OTRO'
+      ? formatGradoGG_G(customGrado) || '06_1'
+      : formatGradoGG_G(grado);
 
   const [createdCode, setCreatedCode] = useState<string | null>(null);
   const [copiedCode, setCopiedCode] = useState(false);
@@ -97,12 +104,16 @@ export function LoginView({
       setError('Clave incorrecta, pídesela a tu profe');
       return;
     }
+    if (grado === 'OTRO' && !/^\d{2}_\d+$/.test(effectiveGrado)) {
+      setError('Escribe el grado con formato GG_G (ejemplo: 06_5 o 10_3).');
+      return;
+    }
     setLoading(true);
     try {
       const res = await onCreateCodedGroup({
         documento,
         nombre,
-        grado,
+        grado: effectiveGrado,
         correo,
         grupoNumero,
       });
@@ -122,7 +133,7 @@ export function LoginView({
       await onJoinGroupByCode({
         documento,
         nombre,
-        grado,
+        grado: effectiveGrado,
         correo,
         codigoGrupo: codigoGrupoJoin,
       });
@@ -346,7 +357,7 @@ export function LoginView({
                             htmlFor="grade-create"
                             className="mb-1.5 block text-sm font-semibold text-slate-800"
                           >
-                            Grado
+                            Grado (GG_G)
                           </label>
                           <select
                             id="grade-create"
@@ -359,9 +370,30 @@ export function LoginView({
                                 {g}
                               </option>
                             ))}
+                            <option value="OTRO">Otro grado (ej: 06_5)</option>
                           </select>
                         </div>
                       </div>
+
+                      {grado === 'OTRO' && (
+                        <div>
+                          <label
+                            htmlFor="custom-grade-create"
+                            className="mb-1.5 block text-sm font-semibold text-slate-800"
+                          >
+                            Escribe tu grado (formato GG_G, ej: 06_5)
+                          </label>
+                          <input
+                            id="custom-grade-create"
+                            type="text"
+                            required
+                            value={customGrado}
+                            onChange={(e) => setCustomGrado(e.target.value.toUpperCase())}
+                            placeholder="06_5"
+                            className="w-full min-h-[46px] rounded-xl border border-slate-300 bg-white px-3.5 font-mono text-sm uppercase text-slate-900 placeholder:text-slate-400 focus:border-slate-900 focus:outline-none"
+                          />
+                        </div>
+                      )}
 
                       <div>
                         <label
@@ -421,10 +453,10 @@ export function LoginView({
                       <div>
                         <div className="mb-2 flex items-center justify-between text-sm">
                           <span className="font-semibold text-slate-800">
-                            Elige tu grupo (1 al 8)
+                            Elige tu equipo (E1 al E8)
                           </span>
                           <span className="font-mono text-xs text-slate-500">
-                            {grado}-G{grupoNumero}-XXXX
+                            {effectiveGrado}-E{grupoNumero}-XXXX
                           </span>
                         </div>
 
@@ -447,10 +479,12 @@ export function LoginView({
                                 className="flex min-h-[48px] flex-col items-center justify-center rounded-xl border px-2 py-2 text-center transition-transform active:scale-[0.98]"
                               >
                                 <span className="font-display text-sm font-bold tabular-nums">
-                                  G{theme.numero}
+                                  E{theme.numero}
                                 </span>
                                 <span className="max-w-full truncate text-[10px] font-medium opacity-90">
-                                  {customGroup?.nombre && customGroup.nombre !== `Grupo ${theme.numero}`
+                                  {customGroup?.nombre &&
+                                  customGroup.nombre !== `Equipo ${theme.numero}` &&
+                                  customGroup.nombre !== `Grupo ${theme.numero}`
                                     ? customGroup.nombre
                                     : theme.colorName.split(' ')[0]}
                                 </span>
@@ -475,7 +509,7 @@ export function LoginView({
                             }}
                             className="mt-2 flex w-full min-h-[40px] items-center justify-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors"
                           >
-                            <span>G9 · Grupo de prueba</span>
+                            <span>E9 · Equipo de prueba</span>
                           </button>
                         )}
                       </div>
@@ -497,8 +531,8 @@ export function LoginView({
                       >
                         <span>
                           {loading
-                            ? 'Creando grupo en Supabase...'
-                            : `Crear ${grado}-G${grupoNumero} y generar clave`}
+                            ? 'Creando equipo en Supabase...'
+                            : `Crear ${effectiveGrado}-E${grupoNumero} y generar código`}
                         </span>
                         <ArrowRight className="h-5 w-5" />
                       </button>
@@ -549,9 +583,30 @@ export function LoginView({
                                 {g}
                               </option>
                             ))}
+                            <option value="OTRO">Otro grado (ej: 06_5)</option>
                           </select>
                         </div>
                       </div>
+
+                      {grado === 'OTRO' && (
+                        <div>
+                          <label
+                            htmlFor="custom-grade-join"
+                            className="mb-1.5 block text-sm font-semibold text-slate-800"
+                          >
+                            Grado (formato GG_G, ej: 06_5)
+                          </label>
+                          <input
+                            id="custom-grade-join"
+                            type="text"
+                            required
+                            value={customGrado}
+                            onChange={(e) => setCustomGrado(e.target.value.toUpperCase())}
+                            placeholder="06_5"
+                            className="w-full min-h-[46px] rounded-xl border border-slate-300 bg-white px-3.5 font-mono text-sm uppercase text-slate-900 focus:border-slate-900 focus:outline-none"
+                          />
+                        </div>
+                      )}
 
                       <div>
                         <label
@@ -594,15 +649,30 @@ export function LoginView({
                           className="mb-1.5 flex items-center gap-1.5 text-sm font-semibold text-slate-800"
                         >
                           <KeyRound className="h-4 w-4 text-slate-500" />
-                          Clave del grupo
+                          Código del grupo
                         </label>
                         <input
                           id="group-code-join"
                           type="text"
                           required
                           value={codigoGrupoJoin}
-                          onChange={(e) => setCodigoGrupoJoin(e.target.value.toUpperCase())}
-                          placeholder="10_1-G1-XXXX"
+                          onChange={(e) => {
+                            const val = e.target.value.toUpperCase();
+                            setCodigoGrupoJoin(val);
+                            const prefixMatch = val.match(/^([A-Z0-9_]+)-[EG][1-9]-/);
+                            if (prefixMatch && prefixMatch[1]) {
+                              const detected = prefixMatch[1];
+                              if (
+                                (GRADE_OPTIONS as readonly string[]).includes(detected)
+                              ) {
+                                setGrado(detected);
+                              } else {
+                                setGrado('OTRO');
+                                setCustomGrado(detected);
+                              }
+                            }
+                          }}
+                          placeholder="10_3-E9-KXT2"
                           className="w-full min-h-[48px] rounded-xl border border-slate-300 bg-white px-4 font-mono text-base uppercase tracking-wider text-slate-900 placeholder:text-slate-400 focus:border-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/10"
                         />
                       </div>
@@ -668,7 +738,7 @@ export function LoginView({
                           required
                           value={codigoGrupoJoin}
                           onChange={(e) => setCodigoGrupoJoin(e.target.value.toUpperCase())}
-                          placeholder="10_1-G1-XXXX"
+                          placeholder="10_3-E9-KXT2"
                           className="w-full min-h-[48px] rounded-xl border border-slate-300 bg-white px-4 font-mono text-base uppercase tracking-wider text-slate-900 placeholder:text-slate-400 focus:border-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/10"
                         />
                       </div>

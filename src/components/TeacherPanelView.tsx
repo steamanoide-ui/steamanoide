@@ -407,7 +407,7 @@ export function TeacherPanelView({
                         style={{ backgroundColor: theme.hex }}
                         className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl font-display text-sm font-extrabold text-white tabular-nums"
                       >
-                        G{g.numero}
+                        E{g.numero}
                       </span>
                       <div className="min-w-0">
                         <h3 className="font-display text-base font-bold text-slate-900 truncate">
@@ -454,10 +454,8 @@ export function TeacherPanelView({
                     const gVotes = votosEtapa2.filter((v) =>
                       matchesGroupScope(v, g.codigo_grupo, g.numero)
                     );
-                    const { winner, isTie, studentVotes } = resolveEtapa2GroupState(
-                      gProps,
-                      gVotes
-                    );
+                    const { winner, isTie, needsConsensus, studentVotes } =
+                      resolveEtapa2GroupState(gProps, gVotes);
                     if (winner) {
                       return (
                         <div
@@ -478,7 +476,11 @@ export function TeacherPanelView({
                       return (
                         <div className="mt-3 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs text-slate-600 tabular-nums">
                           Etapa 2: {gProps.length} propuestas · {studentVotes.length}/{MAX_STUDENTS_PER_GROUP} votos
-                          {isTie ? ' · Empate pendiente' : ''}
+                          {isTie
+                            ? ' · Empate pendiente'
+                            : needsConsensus
+                            ? ' · Consenso pendiente'
+                            : ''}
                         </div>
                       );
                     }
@@ -560,7 +562,7 @@ export function TeacherPanelView({
               const gVotes = votosEtapa2.filter((v) =>
                 matchesGroupScope(v, g.codigo_grupo, g.numero)
               );
-              const { voteCounts, studentVotes, winner, isTie } =
+              const { voteCounts, studentVotes, winner, isTie, needsConsensus } =
                 resolveEtapa2GroupState(gProps, gVotes);
 
               return (
@@ -574,14 +576,14 @@ export function TeacherPanelView({
                         style={{ backgroundColor: theme.hex }}
                         className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl font-display text-sm font-extrabold text-white"
                       >
-                        G{g.numero}
+                        E{g.numero}
                       </span>
                       <div>
                         <h3 className="font-display text-base font-extrabold text-slate-900">
                           {g.nombre}
                         </h3>
                         <p className="text-xs text-slate-500 tabular-nums">
-                          {g.codigo_grupo || `Grupo ${g.numero}`} · {gProps.length} propuestas ·{' '}
+                          {g.codigo_grupo || `Equipo ${g.numero}`} · {gProps.length} propuestas ·{' '}
                           {studentVotes.length}/{MAX_STUDENTS_PER_GROUP} votos
                         </p>
                       </div>
@@ -599,6 +601,10 @@ export function TeacherPanelView({
                       ) : isTie ? (
                         <span className="rounded-lg bg-amber-100 px-3 py-1.5 text-xs font-bold text-amber-900">
                           Empate — el profesor puede decidir
+                        </span>
+                      ) : needsConsensus ? (
+                        <span className="rounded-lg bg-sky-100 px-3 py-1.5 text-xs font-bold text-sky-900">
+                          Consenso pendiente — todos votaron igual
                         </span>
                       ) : (
                         <span className="text-xs font-semibold text-slate-500">

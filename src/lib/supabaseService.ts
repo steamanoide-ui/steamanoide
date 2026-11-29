@@ -1,5 +1,10 @@
 import { supabase } from './supabaseClient';
-import { getGroupTheme, MAX_STUDENTS_PER_GROUP, STAGES } from '../constants/steamConfig';
+import {
+  formatGradoGG_G,
+  getGroupTheme,
+  MAX_STUDENTS_PER_GROUP,
+  STAGES,
+} from '../constants/steamConfig';
 import type {
   AlumnoRecord,
   ChatMensaje,
@@ -22,8 +27,8 @@ export interface WorkspaceData {
   votosEtapa2: VotoEtapa2Record[];
 }
 
-const GROUP_CODE_REGEX = /^[A-Z0-9_-]{2,15}-G[1-9]-[A-Z0-9]{4}$/;
-const EMBEDDED_CODE_REGEX = /\[([A-Z0-9_-]{2,15}-G[1-9]-[A-Z0-9]{4})\]/i;
+const GROUP_CODE_REGEX = /^[A-Z0-9_-]{2,15}-[EG][1-9]-[A-Z0-9]{4}$/;
+const EMBEDDED_CODE_REGEX = /\[([A-Z0-9_-]{2,15}-[EG][1-9]-[A-Z0-9]{4})\]/i;
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
 function generateRandom4(): string {
@@ -43,8 +48,8 @@ function generateRandom4(): string {
 }
 
 export function generateGroupCode(grado: string, grupoNumero: number): string {
-  const cleanGrado = grado.trim().toUpperCase().replace(/\s+/g, '-');
-  return `${cleanGrado}-G${grupoNumero}-${generateRandom4()}`;
+  const cleanGrado = formatGradoGG_G(grado);
+  return `${cleanGrado}-E${grupoNumero}-${generateRandom4()}`;
 }
 
 export function isValidGroupCode(value: unknown): value is string {
@@ -65,7 +70,7 @@ function extractCodeFromGroupRow(row: Record<string, unknown>): string {
 }
 
 function cleanGroupDisplayName(rawName: string): string {
-  return rawName.replace(/\s*\[[A-Z0-9_-]{2,15}-G[1-9]-[A-Z0-9]{4}\]/gi, '').trim();
+  return rawName.replace(/\s*\[[A-Z0-9_-]{2,15}-[EG][1-9]-[A-Z0-9]{4}\]/gi, '').trim();
 }
 
 function parseArrayField<T>(val: unknown): T[] {
@@ -83,11 +88,11 @@ function parseArrayField<T>(val: unknown): T[] {
 
 function extractGroupNumber(row: Record<string, unknown>, fallbackIdx: number): number {
   const code = extractCodeFromGroupRow(row);
-  const codeMatch = code.match(/-G([1-9])-/);
+  const codeMatch = code.match(/-[EG]([1-9])-/);
   if (codeMatch) return Number(codeMatch[1]);
 
   const tipo = String(row.tipo ?? '').trim().toUpperCase();
-  const tipoMatch = tipo.match(/^G([1-9])$/);
+  const tipoMatch = tipo.match(/^[EG]([1-9])$/);
   if (tipoMatch) return Number(tipoMatch[1]);
 
   const rawNum = Number(row.numero ?? row.grupo_numero ?? row.num);
@@ -214,7 +219,7 @@ export async function fetchAllWorkspaceData(): Promise<WorkspaceData> {
     const numero = extractGroupNumber(row, idx);
     const theme = getGroupTheme(numero);
     const codigo_grupo = extractCodeFromGroupRow(row);
-    const gradoFromCode = codigo_grupo ? codigo_grupo.split('-G')[0] : '';
+    const gradoFromCode = codigo_grupo ? codigo_grupo.split(/-[EG]/)[0] : '';
     const grado = String(row.grado ?? gradoFromCode ?? row.tema ?? '').trim();
     const rawNombre = String(row.nombre ?? row.name ?? theme.nombreDefault);
 
@@ -265,7 +270,7 @@ export async function fetchAllWorkspaceData(): Promise<WorkspaceData> {
     if (alCode && isValidGroupCode(alCode) && !knownCodes.has(alCode)) {
       knownCodes.add(alCode);
       const theme = getGroupTheme(al.grupo_numero);
-      const gradoFromCode = al.grado || alCode.split('-G')[0] || '';
+      const gradoFromCode = al.grado || alCode.split(/-[EG]/)[0] || '';
       const linked =
         al.grupo_id !== undefined && al.grupo_id !== null
           ? grupoById.get(String(al.grupo_id))
@@ -273,7 +278,7 @@ export async function fetchAllWorkspaceData(): Promise<WorkspaceData> {
       grupos.push({
         id: linked?.id ?? al.grupo_id ?? al.grupo_numero,
         numero: al.grupo_numero,
-        nombre: `Grupo ${al.grupo_numero}${gradoFromCode ? ` · ${gradoFromCode}` : ''}`,
+        nombre: `Equipo ${al.grupo_numero}${gradoFromCode ? ` · ${gradoFromCode}` : ''}`,
         color: linked?.color || theme.hex,
         grado: gradoFromCode,
         codigo_grupo: alCode,
@@ -427,11 +432,11 @@ export async function createCodedGroupAndEnroll(params: {
     throw new Error('Escribe tu nombre completo (mínimo 2 caracteres).');
   }
 
-  const cleanGrado = params.grado.trim().toUpperCase();
+  const cleanGrado = formatGradoGG_G(params.grado);
   const cleanCorreo = (params.correo ?? '').trim();
   const groupNum = Number(params.grupoNumero);
   if (!Number.isInteger(groupNum) || groupNum < 1 || groupNum > 9) {
-    throw new Error('Selecciona un grupo válido del 1 al 8 (o 9 de prueba).');
+    throw new Error('Selecciona un equipo válido del 1 al 8 (o 9 de prueba).');
   }
 
   const [gruposRes, alumnosRes] = await Promise.all([
@@ -444,22 +449,31 @@ export async function createCodedGroupAndEnroll(params: {
 
   const groupRows = (gruposRes.data ?? []) as Record<string, unknown>[];
   const alumnoRows = (alumnosRes.data ?? []) as Record<string, unknown>[];
-  const prefix = `${cleanGrado}-G${groupNum}-`;
+  const prefixE = `${cleanGrado}-E${groupNum}-`;
+  const prefixG = `${cleanGrado}-G${groupNum}-`;
 
   const dupGroup = groupRows.find((r) => {
     const code = extractCodeFromGroupRow(r);
-    const rGrado = String(r.grado ?? r.tema ?? '').trim().toUpperCase();
+    const rGrado = formatGradoGG_G(String(r.grado ?? r.tema ?? ''));
     const rTipo = String(r.tipo ?? '').trim().toUpperCase();
-    return code.startsWith(prefix) || (rGrado === cleanGrado && rTipo === `G${groupNum}`);
+    return (
+      code.startsWith(prefixE) ||
+      code.startsWith(prefixG) ||
+      (rGrado === cleanGrado && (rTipo === `E${groupNum}` || rTipo === `G${groupNum}`))
+    );
   });
 
   const dupAlumno = alumnoRows.find((r) => {
     const rol = String(r.rol ?? 'alumno').trim().toLowerCase();
     if (rol === 'docente') return false;
     const code = String(r.codigo ?? '').trim().toUpperCase();
-    const rGrado = String(r.grado ?? '').trim().toUpperCase();
+    const rGrado = formatGradoGG_G(String(r.grado ?? ''));
     const rNum = Number(r.grupo_numero);
-    return code.startsWith(prefix) || (rGrado === cleanGrado && rNum === groupNum);
+    return (
+      code.startsWith(prefixE) ||
+      code.startsWith(prefixG) ||
+      (rGrado === cleanGrado && rNum === groupNum)
+    );
   });
 
   if (dupGroup || dupAlumno) {
@@ -468,14 +482,30 @@ export async function createCodedGroupAndEnroll(params: {
       : String(dupAlumno?.codigo ?? '').trim().toUpperCase();
     throw new Error(
       existingCode
-        ? `El Grupo ${groupNum} de ${cleanGrado} ya existe (clave: ${existingCode}). Usa "Unirse con clave".`
-        : `El Grupo ${groupNum} de ${cleanGrado} ya fue creado. Pide la clave a tu compañero y usa "Unirse con clave".`
+        ? `El Equipo ${groupNum} de ${cleanGrado} ya existe (código: ${existingCode}). Usa "Unirse con código".`
+        : `El Equipo ${groupNum} de ${cleanGrado} ya fue creado. Pide el código a tu compañero y usa "Unirse con código".`
     );
   }
 
-  const codigoGrupo = generateGroupCode(cleanGrado, groupNum);
+  const existingCodes = new Set<string>();
+  for (const r of groupRows) {
+    const c = extractCodeFromGroupRow(r);
+    if (c) existingCodes.add(c);
+  }
+  for (const r of alumnoRows) {
+    const c = String(r.codigo ?? '').trim().toUpperCase();
+    if (c) existingCodes.add(c);
+  }
+
+  let codigoGrupo = generateGroupCode(cleanGrado, groupNum);
+  let attempts = 0;
+  while (existingCodes.has(codigoGrupo) && attempts < 25) {
+    codigoGrupo = generateGroupCode(cleanGrado, groupNum);
+    attempts += 1;
+  }
+
   const theme = getGroupTheme(groupNum);
-  const displayName = `Grupo ${groupNum} · ${cleanGrado}`;
+  const displayName = `Equipo ${groupNum} · ${cleanGrado}`;
 
   let insertedGrupo: Record<string, unknown> | null = null;
 
@@ -641,7 +671,7 @@ export async function joinGroupWithCode(params: {
     String(
       matchedGroupRow?.grado ??
         refAlumno?.grado ??
-        cleanCode.split('-G')[0] ??
+        cleanCode.split(/-[EG]/)[0] ??
         cleanGrado
     ).trim() || cleanGrado;
 
@@ -748,10 +778,10 @@ export async function loginReturningStudent(params: {
     (matchedGroup ? extractGroupNumber(matchedGroup, 0) : 1);
   const grupoId = Number(matchedAlumno.grupo_id ?? matchedGroup?.id);
   const grado = String(
-    matchedAlumno.grado ?? matchedGroup?.grado ?? cleanCode.split('-G')[0] ?? ''
+    matchedAlumno.grado ?? matchedGroup?.grado ?? cleanCode.split(/-[EG]/)[0] ?? ''
   ).trim();
   const rawNombre = String(
-    matchedGroup?.nombre ?? `Grupo ${grupoNum}${grado ? ` · ${grado}` : ''}`
+    matchedGroup?.nombre ?? `Equipo ${grupoNum}${grado ? ` · ${grado}` : ''}`
   );
 
   return {
@@ -1114,6 +1144,8 @@ export function resolveEtapa2GroupState(
   winner: PropuestaRecord | null;
   isTie: boolean;
   tiedProposals: PropuestaRecord[];
+  needsConsensus: boolean;
+  consensusCandidate: PropuestaRecord | null;
 } {
   const studentVotes = groupVotos.filter(
     (v) => v.quien_vota.trim().toUpperCase() !== TEACHER_WINNER_MARKER
@@ -1158,6 +1190,8 @@ export function resolveEtapa2GroupState(
       winner: explicitlyActive,
       isTie: false,
       tiedProposals: [],
+      needsConsensus: false,
+      consensusCandidate: null,
     };
   }
 
@@ -1172,12 +1206,27 @@ export function resolveEtapa2GroupState(
         (p) => (voteCounts[String(p.id)] ?? 0) === maxVotes
       );
       if (leaders.length === 1) {
+        const allVotedSame =
+          (voteCounts[String(leaders[0].id)] ?? 0) === studentVotes.length;
+        if (allVotedSame) {
+          return {
+            voteCounts,
+            studentVotes,
+            winner: null,
+            isTie: false,
+            tiedProposals: [],
+            needsConsensus: true,
+            consensusCandidate: leaders[0],
+          };
+        }
         return {
           voteCounts,
           studentVotes,
           winner: leaders[0],
           isTie: false,
           tiedProposals: [],
+          needsConsensus: false,
+          consensusCandidate: null,
         };
       }
       if (leaders.length > 1) {
@@ -1187,6 +1236,8 @@ export function resolveEtapa2GroupState(
           winner: null,
           isTie: true,
           tiedProposals: leaders,
+          needsConsensus: false,
+          consensusCandidate: null,
         };
       }
     }
@@ -1198,6 +1249,8 @@ export function resolveEtapa2GroupState(
     winner: null,
     isTie: false,
     tiedProposals: [],
+    needsConsensus: false,
+    consensusCandidate: null,
   };
 }
 
@@ -1279,10 +1332,6 @@ export async function castVotoEtapa2ToSupabase(params: {
   propuestaAutor: string;
 }): Promise<VotoEtapa2Record> {
   const cleanVoter = params.quienVota.trim();
-  if (cleanVoter.toLowerCase() === params.propuestaAutor.trim().toLowerCase()) {
-    throw new Error('No puedes votar por tu propia propuesta.');
-  }
-
   const cleanCode = (params.codigoGrupo || '').trim().toUpperCase();
   const grupoLabel = cleanCode || `Grupo ${params.grupoNumero}`;
   const targetIdStr = String(params.propuestaId);
@@ -1305,6 +1354,10 @@ export async function castVotoEtapa2ToSupabase(params: {
       String(r.quien_vota ?? '').trim().toLowerCase() === cleanVoter.toLowerCase();
     return sameGroup && sameVoter;
   });
+
+  if (existing && String(existing.propuesta_elegida ?? '') === targetIdStr) {
+    throw new Error('Ya votaste por esta propuesta (solo puedes votar una vez por propuesta).');
+  }
 
   const corePayload: Record<string, unknown> = {
     grupo: grupoLabel,

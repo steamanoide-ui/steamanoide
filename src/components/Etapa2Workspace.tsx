@@ -17,6 +17,7 @@ import {
   Vote,
 } from 'lucide-react';
 import { ETAPA2_SETUP_SQL, MAX_STUDENTS_PER_GROUP } from '../constants/steamConfig';
+import { supabase } from '../lib/supabaseClient';
 import {
   castVotoEtapa2ToSupabase,
   compressAndUploadPhoto,
@@ -90,8 +91,15 @@ export function Etapa2Workspace({
     matchesGroupScope(v, activeCode, grupoNumero)
   );
 
-  const { voteCounts, studentVotes, winner, isTie, tiedProposals } =
-    resolveEtapa2GroupState(groupPropuestas, groupVotos);
+  const {
+    voteCounts,
+    studentVotes,
+    winner,
+    isTie,
+    tiedProposals,
+    needsConsensus,
+    consensusCandidate,
+  } = resolveEtapa2GroupState(groupPropuestas, groupVotos);
 
   const myStage1 = stage1Rows.find(
     (e) =>
@@ -134,9 +142,35 @@ export function Etapa2Workspace({
   const [resettingVotes, setResettingVotes] = useState(false);
   const [selectingWinnerId, setSelectingWinnerId] = useState<string | null>(null);
 
-  // SQL helper toggle
+  // SQL helper toggle & manual wall refresh
   const [showSql, setShowSql] = useState(false);
   const [copiedSql, setCopiedSql] = useState(false);
+  const [refreshingWall, setRefreshingWall] = useState(false);
+
+  // Realtime sync across PC & mobile for shared group wall and votes
+  useEffect(() => {
+    const channel = supabase
+      .channel(`etapa2-wall-${activeCode || grupoNumero}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'propuestas' },
+        () => {
+          void onDataUpdated();
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'votos_etapa2' },
+        () => {
+          void onDataUpdated();
+        }
+      )
+      .subscribe();
+
+    return () => {
+      void supabase.removeChannel(channel);
+    };
+  }, [activeCode, grupoNumero]);
 
   useEffect(() => {
     if (myProposal) {
@@ -256,10 +290,6 @@ export function Etapa2Workspace({
   const handleVote = async (prop: PropuestaRecord) => {
     setVoteErr('');
     setVoteMsg('');
-    if (prop.nombre_alumno.trim().toLowerCase() === session.nombre.trim().toLowerCase()) {
-      setVoteErr('No puedes votar por tu propia propuesta.');
-      return;
-    }
     setVotingBusyId(String(prop.id));
     try {
       await castVotoEtapa2ToSupabase({
@@ -476,6 +506,50 @@ export function Etapa2Workspace({
               />
               <span>{resettingVotes ? 'Reiniciando...' : 'Votar de nuevo'}</span>
             </button>
+          </div>
+        </div>
+      )}
+
+      {/* Consensus Banner when all group voters voted for the same proposal */}
+      {needsConsensus && consensusCandidate && !winner && (
+        <div className="rounded-2xl border-2 border-sky-400 bg-sky-50 p-5 space-y-3">
+          <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+            <div>
+              <h3 className="font-display text-lg font-extrabold text-sky-950">
+                Todos votaron por la misma propuesta — se requiere consenso del grupo
+              </h3>
+              <p className="mt-1 text-sm text-sky-900">
+                Cuando todos votan igual, ninguna propuesta gana automáticamente (
+                <strong>{consensusCandidate.titulo}</strong>). Conversen para llegar a un
+                consenso en el grupo o voten de nuevo.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => void handleTeacherDeclareWinner(consensusCandidate)}
+                disabled={selectingWinnerId === String(consensusCandidate.id)}
+                className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-sky-700 px-4 py-2 text-sm font-bold text-white hover:bg-sky-800 disabled:opacity-60 whitespace-nowrap"
+              >
+                <CheckCircle2 className="h-4 w-4" />
+                <span>
+                  {selectingWinnerId === String(consensusCandidate.id)
+                    ? 'Confirmando...'
+                    : 'Confirmar consenso del grupo'}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleResetVotes()}
+                disabled={resettingVotes}
+                className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-bold text-slate-800 hover:bg-slate-50 disabled:opacity-60 whitespace-nowrap"
+              >
+                <RefreshCw
+                  className={`h-4 w-4 ${resettingVotes ? 'animate-spin' : ''}`}
+                />
+                <span>{resettingVotes ? 'Reiniciando...' : 'Votar de nuevo'}</span>
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -861,23 +935,44 @@ export function Etapa2Workspace({
               style={{ color: theme.textAccent }}
               className="font-mono text-xs font-bold uppercase tracking-wide"
             >
-              Muro del Grupo {activeCode ? `· ${activeCode}` : `· Grupo ${grupoNumero}`}
+              Muro general del grupo {activeCode ? `· ${activeCode}` : `· Equipo ${grupoNumero}`}
             </span>
             <h3 className="font-display text-lg font-extrabold text-slate-900">
               Propuestas individuales del equipo
             </h3>
+            <p className="text-xs text-slate-500">
+              Muro compartido en vivo para los {MAX_STUDENTS_PER_GROUP} integrantes (igual en PC y celular).
+            </p>
           </div>
-          <div className="flex items-center gap-2 text-xs font-semibold text-slate-600 tabular-nums">
-            <Users className="h-4 w-4 text-slate-400" />
-            <span>
-              {groupPropuestas.length} de {Math.max(members.length, 4)} propuestas
-            </span>
+          <div className="flex items-center gap-3">
+            <div className="flex items-center gap-2 text-xs font-semibold text-slate-600 tabular-nums">
+              <Users className="h-4 w-4 text-slate-400" />
+              <span>
+                {groupPropuestas.length} de {Math.max(members.length, 4)} propuestas
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={async () => {
+                setRefreshingWall(true);
+                try {
+                  await onDataUpdated();
+                } finally {
+                  setRefreshingWall(false);
+                }
+              }}
+              disabled={refreshingWall}
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-60"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${refreshingWall ? 'animate-spin' : ''}`} />
+              <span>Actualizar muro</span>
+            </button>
           </div>
         </div>
 
         {groupPropuestas.length === 0 ? (
           <div className="rounded-xl border border-slate-200 bg-slate-50 p-5 text-center text-sm text-slate-600">
-            Aún no hay propuestas subidas en este grupo. Cuando los integrantes terminen su Etapa 1, sus ideas aparecerán aquí.
+            El muro del grupo {activeCode || `Equipo ${grupoNumero}`} está vacío. Lo que publique cualquiera de los {MAX_STUDENTS_PER_GROUP} integrantes aparecerá aquí en PC y celular.
           </div>
         ) : (
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
@@ -1035,7 +1130,7 @@ export function Etapa2Workspace({
                 <p className="text-xs font-semibold text-slate-700">
                   {session.role === 'teacher'
                     ? 'Vista docente: aquí ves la votación en vivo o puedes declarar una ganadora.'
-                    : 'Elige UNA propuesta de tu grupo. No puedes votar por la tuya propia.'}
+                    : 'Votación abierta: elige UNA propuesta (puedes votar por tu propia idea). Solo puedes votar una vez por propuesta.'}
                 </p>
                 {myVote && (
                   <span className="text-xs font-bold text-emerald-700">
@@ -1066,7 +1161,8 @@ export function Etapa2Workspace({
                           {prop.titulo}
                         </div>
                         <div className="text-xs text-slate-600 tabular-nums">
-                          Por {prop.nombre_alumno} ·{' '}
+                          Por {prop.nombre_alumno}
+                          {isOwn ? ' (tuya)' : ''} ·{' '}
                           <strong>
                             {votes} {votes === 1 ? 'voto' : 'votos'}
                           </strong>
@@ -1076,7 +1172,7 @@ export function Etapa2Workspace({
                       {session.role === 'student' ? (
                         <button
                           type="button"
-                          disabled={isOwn || votingBusyId === String(prop.id)}
+                          disabled={Boolean(votedForThis) || votingBusyId === String(prop.id)}
                           onClick={() => void handleVote(prop)}
                           style={
                             votedForThis
@@ -1084,19 +1180,17 @@ export function Etapa2Workspace({
                               : undefined
                           }
                           className={`min-h-[42px] shrink-0 rounded-xl px-4 text-xs font-bold transition-colors ${
-                            isOwn
-                              ? 'cursor-not-allowed border border-slate-200 bg-slate-100 text-slate-400'
-                              : votedForThis
-                              ? ''
+                            votedForThis
+                              ? 'cursor-default'
                               : 'border border-slate-300 bg-white text-slate-900 hover:bg-slate-50'
                           }`}
                         >
-                          {isOwn
-                            ? 'Tu propia propuesta'
+                          {votedForThis
+                            ? 'Ya votaste por esta'
                             : votingBusyId === String(prop.id)
                             ? 'Votando...'
-                            : votedForThis
-                            ? 'Voto elegido'
+                            : isOwn
+                            ? 'Votar por tu propuesta'
                             : 'Votar por esta'}
                         </button>
                       ) : (
