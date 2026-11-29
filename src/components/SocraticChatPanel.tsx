@@ -92,20 +92,28 @@ export function SocraticChatPanel({
         }),
       });
 
-      let data: { reply?: string; error?: string; code?: string } = {};
+      let data: { reply?: string; error?: string; code?: string; detail?: string } = {};
       const contentType = res.headers.get('content-type') || '';
       if (contentType.includes('application/json')) {
         try {
           data = await res.json();
-        } catch {
+        } catch (jsonErr) {
+          console.error('[Mentor] Error al leer respuesta JSON de /api/mentor-chat:', jsonErr);
           data = {};
         }
+      } else {
+        const rawText = await res.text().catch(() => '');
+        console.error(
+          `[Mentor] Respuesta no JSON (${res.status}) desde /api/mentor-chat:`,
+          rawText.slice(0, 300)
+        );
       }
 
       if (data.code === 'MISSING_API_KEY') {
+        console.error('[Mentor] Falta la llave GEMINI_API_KEY:', data.detail || data.error);
         setIsBusy503(false);
         setErrorMsg(
-          'Falta la llave: configura GROQ_API_KEY o GEMINI_API_KEY en Vercel > Settings > Environment Variables.'
+          'Falta la llave: configura GEMINI_API_KEY en Vercel > Settings > Environment Variables.'
         );
         setLastFailedPrompt({
           message: cleanMessage,
@@ -115,10 +123,11 @@ export function SocraticChatPanel({
       }
 
       if (data.code === 'INVALID_API_KEY') {
+        console.error('[Mentor] Llave Gemini inválida:', data.detail || data.error);
         setIsBusy503(false);
         setErrorMsg(
           data.error ||
-            'La llave de API no es válida. Revísala en Vercel > Settings > Environment Variables.'
+            'La llave GEMINI_API_KEY no es válida. Revísala en las Variables de Entorno.'
         );
         setLastFailedPrompt({
           message: cleanMessage,
@@ -128,6 +137,7 @@ export function SocraticChatPanel({
       }
 
       if (res.status === 503 || res.status === 429 || data.code === 'MENTOR_BUSY') {
+        console.error('[Mentor] Gemini ocupado/cuota:', res.status, data.detail || data.error);
         setIsBusy503(true);
         setErrorMsg(data.error || 'El mentor está ocupado, intenta en 1 minuto');
         setLastFailedPrompt({
@@ -138,6 +148,7 @@ export function SocraticChatPanel({
       }
 
       if (!res.ok || !data.reply) {
+        console.error('[Mentor] Error de respuesta:', res.status, data.detail || data.error || data);
         const friendlyError =
           data.error && !data.error.trim().startsWith('{')
             ? data.error
@@ -161,6 +172,7 @@ export function SocraticChatPanel({
 
       await onMessagesSaved([...historyWithStudent, mentorMsg]);
     } catch (err: unknown) {
+      console.error('[Mentor] Error de conexión/red con Gemini:', err);
       if (err instanceof DOMException && err.name === 'AbortError') {
         setIsBusy503(false);
         setErrorMsg('El mentor tardó demasiado en responder. Intenta de nuevo.');
