@@ -110,10 +110,11 @@ export function SocraticChatPanel({
       }
 
       if (data.code === 'MISSING_API_KEY') {
-        console.error('[Mentor] Falta la llave GEMINI_API_KEY:', data.detail || data.error);
+        console.error('[Mentor] Falta GEMINI_API_KEY:', data.detail || data.error);
         setIsBusy503(false);
         setErrorMsg(
-          'Falta la llave: configura GEMINI_API_KEY en Vercel > Settings > Environment Variables.'
+          data.error ||
+            'El mentor aún no tiene configurada la clave GEMINI_API_KEY en Settings > Secrets.'
         );
         setLastFailedPrompt({
           message: cleanMessage,
@@ -127,7 +128,7 @@ export function SocraticChatPanel({
         setIsBusy503(false);
         setErrorMsg(
           data.error ||
-            'La llave GEMINI_API_KEY no es válida. Revísala en las Variables de Entorno.'
+            'La llave GEMINI_API_KEY no es válida. Revísala en Settings > Secrets.'
         );
         setLastFailedPrompt({
           message: cleanMessage,

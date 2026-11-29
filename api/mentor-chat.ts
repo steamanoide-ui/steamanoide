@@ -13,14 +13,12 @@ interface ApiResponse {
 }
 
 function getGeminiApiKey(): string {
-  const candidates = [process.env.GEMINI_API_KEY, process.env.VITE_GEMINI_API_KEY];
-  for (const candidate of candidates) {
-    const trimmed = typeof candidate === 'string' ? candidate.trim() : '';
-    if (trimmed && trimmed !== 'MY_GEMINI_API_KEY') {
-      return trimmed;
-    }
+  const raw = process.env.GEMINI_API_KEY;
+  const trimmed = typeof raw === 'string' ? raw.trim() : '';
+  if (!trimmed || trimmed === 'MY_GEMINI_API_KEY') {
+    return '';
   }
-  return '';
+  return trimmed;
 }
 
 function getGeminiClient(apiKey: string): GoogleGenAI {
@@ -99,12 +97,11 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     const geminiKey = getGeminiApiKey();
     if (!geminiKey) {
       const missingError =
-        'Falta la llave GEMINI_API_KEY en las variables de entorno del servidor.';
+        'El mentor inteligente aún no tiene configurada la clave GEMINI_API_KEY en Settings > Secrets.';
       console.error('[Mentor Gemini]', missingError);
       res.status(500).json({
         code: 'MISSING_API_KEY',
-        error: 'Falta la llave',
-        detail: missingError,
+        error: missingError,
       });
       return;
     }
