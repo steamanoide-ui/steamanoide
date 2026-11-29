@@ -1,5 +1,5 @@
 import { supabase } from './supabaseClient';
-import { getGroupTheme, STAGES } from '../constants/steamConfig';
+import { getGroupTheme, MAX_STUDENTS_PER_GROUP, STAGES } from '../constants/steamConfig';
 import type {
   AlumnoRecord,
   ChatMensaje,
@@ -19,9 +19,49 @@ export interface WorkspaceData {
 }
 
 const GROUP_CODE_REGEX = /^[A-Z0-9_-]{2,15}-G[1-9]-[A-Z0-9]{4}$/;
+const EMBEDDED_CODE_REGEX = /\[([A-Z0-9_-]{2,15}-G[1-9]-[A-Z0-9]{4})\]/i;
+const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+function generateRandom4(): string {
+  const bytes = new Uint8Array(4);
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < 4; i += 1) {
+      bytes[i] = Math.floor(Math.random() * 256);
+    }
+  }
+  let out = '';
+  for (let i = 0; i < 4; i += 1) {
+    out += CODE_CHARS[bytes[i] % CODE_CHARS.length];
+  }
+  return out;
+}
+
+export function generateGroupCode(grado: string, grupoNumero: number): string {
+  const cleanGrado = grado.trim().toUpperCase().replace(/\s+/g, '-');
+  return `${cleanGrado}-G${grupoNumero}-${generateRandom4()}`;
+}
 
 export function isValidGroupCode(value: unknown): value is string {
   return typeof value === 'string' && GROUP_CODE_REGEX.test(value.trim().toUpperCase());
+}
+
+function extractCodeFromGroupRow(row: Record<string, unknown>): string {
+  const direct = String(row.codigo_grupo ?? row.necesidad ?? '').trim().toUpperCase();
+  if (isValidGroupCode(direct)) return direct;
+
+  const nombre = String(row.nombre ?? row.name ?? '');
+  const embedded = nombre.match(EMBEDDED_CODE_REGEX);
+  if (embedded && embedded[1]) {
+    const candidate = embedded[1].trim().toUpperCase();
+    if (isValidGroupCode(candidate)) return candidate;
+  }
+  return '';
+}
+
+function cleanGroupDisplayName(rawName: string): string {
+  return rawName.replace(/\s*\[[A-Z0-9_-]{2,15}-G[1-9]-[A-Z0-9]{4}\]/gi, '').trim();
 }
 
 function parseArrayField<T>(val: unknown): T[] {
@@ -38,7 +78,7 @@ function parseArrayField<T>(val: unknown): T[] {
 }
 
 function extractGroupNumber(row: Record<string, unknown>, fallbackIdx: number): number {
-  const code = String(row.codigo_grupo ?? row.necesidad ?? '').trim().toUpperCase();
+  const code = extractCodeFromGroupRow(row);
   const codeMatch = code.match(/-G([1-9])-/);
   if (codeMatch) return Number(codeMatch[1]);
 
@@ -148,15 +188,15 @@ export async function fetchAllWorkspaceData(): Promise<WorkspaceData> {
   const grupos: GrupoRecord[] = rawGrupos.map((row, idx) => {
     const numero = extractGroupNumber(row, idx);
     const theme = getGroupTheme(numero);
-    const codeCandidate = String(row.codigo_grupo ?? row.necesidad ?? '').trim().toUpperCase();
-    const codigo_grupo = isValidGroupCode(codeCandidate) ? codeCandidate : '';
+    const codigo_grupo = extractCodeFromGroupRow(row);
     const gradoFromCode = codigo_grupo ? codigo_grupo.split('-G')[0] : '';
     const grado = String(row.grado ?? gradoFromCode ?? row.tema ?? '').trim();
+    const rawNombre = String(row.nombre ?? row.name ?? theme.nombreDefault);
 
     return {
       id: (row.id as string | number) ?? numero,
       numero,
-      nombre: String(row.nombre ?? row.name ?? theme.nombreDefault),
+      nombre: cleanGroupDisplayName(rawNombre) || theme.nombreDefault,
       color: String(row.color ?? theme.hex),
       grado,
       codigo_grupo,
@@ -179,12 +219,45 @@ export async function fetchAllWorkspaceData(): Promise<WorkspaceData> {
     return {
       id: row.id as string | number,
       nombre: String(row.nombre ?? row.name ?? ''),
+      documento: row.documento ? String(row.documento).trim() : '',
+      grado: row.grado ? String(row.grado).trim().toUpperCase() : '',
+      correo: row.correo ? String(row.correo).trim() : '',
       grupo_id: (row.grupo_id as string | number | null) ?? null,
       grupo_numero: gNum,
       codigo: row.codigo ? String(row.codigo).trim().toUpperCase() : undefined,
+      rol: row.rol ? String(row.rol).trim().toLowerCase() : 'alumno',
       created_at: row.created_at ? String(row.created_at) : undefined,
     };
   });
+
+  // Ensure any coded group present in alumnos (e.g. if grupos only stores id/nombre/numero with unique numero)
+  // is represented cleanly in the workspace grupos list pointing to its numeric grupo_id.
+  const knownCodes = new Set(
+    grupos.map((g) => (g.codigo_grupo || '').trim().toUpperCase()).filter(Boolean)
+  );
+  for (const al of alumnos) {
+    const alCode = (al.codigo || '').trim().toUpperCase();
+    if (alCode && isValidGroupCode(alCode) && !knownCodes.has(alCode)) {
+      knownCodes.add(alCode);
+      const theme = getGroupTheme(al.grupo_numero);
+      const gradoFromCode = al.grado || alCode.split('-G')[0] || '';
+      const linked =
+        al.grupo_id !== undefined && al.grupo_id !== null
+          ? grupoById.get(String(al.grupo_id))
+          : grupos.find((g) => g.numero === al.grupo_numero);
+      grupos.push({
+        id: linked?.id ?? al.grupo_id ?? al.grupo_numero,
+        numero: al.grupo_numero,
+        nombre: `Grupo ${al.grupo_numero}${gradoFromCode ? ` · ${gradoFromCode}` : ''}`,
+        color: linked?.color || theme.hex,
+        grado: gradoFromCode,
+        codigo_grupo: alCode,
+        proyecto_titulo: linked?.proyecto_titulo || '',
+        descripcion: `Grado ${gradoFromCode} · Clave ${alCode}`,
+        created_at: al.created_at,
+      });
+    }
+  }
 
   const rawEtapas = (etapasRes.data ?? []) as Record<string, unknown>[];
   const etapas: EtapaRecord[] = rawEtapas.map((row) => {
@@ -276,108 +349,142 @@ export async function fetchAllWorkspaceData(): Promise<WorkspaceData> {
   };
 }
 
-export async function createCodedGroup(params: {
+export async function createCodedGroupAndEnroll(params: {
+  documento: string;
   nombre: string;
   grado: string;
+  correo?: string;
   grupoNumero: number;
-  codigoGrupo: string;
-}): Promise<{ grupo: GrupoRecord; alumno: AlumnoRecord }> {
+}): Promise<{ grupo: GrupoRecord; alumno: AlumnoRecord; codigoGrupo: string }> {
+  const cleanDoc = params.documento.trim();
+  if (cleanDoc.length < 4 || cleanDoc.length > 30) {
+    throw new Error('Escribe un número de documento válido (mínimo 4 caracteres).');
+  }
+
   const cleanName = params.nombre.trim();
-  const cleanGrado = params.grado.trim().toUpperCase().replace(/\s+/g, '_');
-  const cleanCode = params.codigoGrupo.trim().toUpperCase();
-  const theme = getGroupTheme(params.grupoNumero);
+  if (cleanName.length < 2 || cleanName.length > 80) {
+    throw new Error('Escribe tu nombre completo (mínimo 2 caracteres).');
+  }
 
-  const { data: existingRows, error: listErr } = await supabase
-    .from('grupos')
-    .select('*');
-  if (listErr) throw new Error(listErr.message);
+  const cleanGrado = params.grado.trim().toUpperCase();
+  const cleanCorreo = (params.correo ?? '').trim();
+  const groupNum = Number(params.grupoNumero);
+  if (!Number.isInteger(groupNum) || groupNum < 1 || groupNum > 9) {
+    throw new Error('Selecciona un grupo válido del 1 al 8 (o 9 de prueba).');
+  }
 
-  const rows = (existingRows ?? []) as Record<string, unknown>[];
-  const prefix = `${cleanGrado}-G${params.grupoNumero}-`;
+  const [gruposRes, alumnosRes] = await Promise.all([
+    supabase.from('grupos').select('*'),
+    supabase.from('alumnos').select('*'),
+  ]);
 
-  const duplicate = rows.find((r) => {
-    const c1 = String(r.codigo_grupo ?? '').trim().toUpperCase();
-    const c2 = String(r.necesidad ?? '').trim().toUpperCase();
+  if (gruposRes.error) throw new Error(gruposRes.error.message);
+  if (alumnosRes.error) throw new Error(alumnosRes.error.message);
+
+  const groupRows = (gruposRes.data ?? []) as Record<string, unknown>[];
+  const alumnoRows = (alumnosRes.data ?? []) as Record<string, unknown>[];
+  const prefix = `${cleanGrado}-G${groupNum}-`;
+
+  const dupGroup = groupRows.find((r) => {
+    const code = extractCodeFromGroupRow(r);
     const rGrado = String(r.grado ?? r.tema ?? '').trim().toUpperCase();
     const rTipo = String(r.tipo ?? '').trim().toUpperCase();
-    return (
-      c1.startsWith(prefix) ||
-      c2.startsWith(prefix) ||
-      (rGrado === cleanGrado && rTipo === `G${params.grupoNumero}`)
-    );
+    return code.startsWith(prefix) || (rGrado === cleanGrado && rTipo === `G${groupNum}`);
   });
 
-  if (duplicate) {
-    const existingCode = String(
-      duplicate.codigo_grupo ?? duplicate.necesidad ?? ''
-    ).trim();
+  const dupAlumno = alumnoRows.find((r) => {
+    const rol = String(r.rol ?? 'alumno').trim().toLowerCase();
+    if (rol === 'docente') return false;
+    const code = String(r.codigo ?? '').trim().toUpperCase();
+    const rGrado = String(r.grado ?? '').trim().toUpperCase();
+    const rNum = Number(r.grupo_numero);
+    return code.startsWith(prefix) || (rGrado === cleanGrado && rNum === groupNum);
+  });
+
+  if (dupGroup || dupAlumno) {
+    const existingCode = dupGroup
+      ? extractCodeFromGroupRow(dupGroup)
+      : String(dupAlumno?.codigo ?? '').trim().toUpperCase();
     throw new Error(
       existingCode
-        ? `No se puede duplicar: ya existe el grupo G${params.grupoNumero} en ${cleanGrado}. Usa el código ${existingCode} en "Unirse con código".`
-        : `No se puede duplicar: ya existe un grupo G${params.grupoNumero} para el grado ${cleanGrado}.`
+        ? `El Grupo ${groupNum} de ${cleanGrado} ya existe (clave: ${existingCode}). Usa "Unirse con clave".`
+        : `El Grupo ${groupNum} de ${cleanGrado} ya fue creado. Pide la clave a tu compañero y usa "Unirse con clave".`
     );
   }
 
-  const numeroTaken = rows.some((r) => Number(r.numero) === params.grupoNumero);
-
-  const fullPayload = {
-    nombre: `Grupo ${params.grupoNumero} · ${cleanGrado}`,
-    numero: numeroTaken ? null : params.grupoNumero,
-    color: theme.hex,
-    proyecto_titulo: '',
-    descripcion: `Grado ${cleanGrado} · Código ${cleanCode}`,
-    grado: cleanGrado,
-    codigo_grupo: cleanCode,
-    tema: cleanGrado,
-    necesidad: cleanCode,
-    tipo: `G${params.grupoNumero}`,
-  };
+  const codigoGrupo = generateGroupCode(cleanGrado, groupNum);
+  const theme = getGroupTheme(groupNum);
+  const displayName = `Grupo ${groupNum} · ${cleanGrado}`;
 
   let insertedGrupo: Record<string, unknown> | null = null;
+
+  const richPayload = {
+    nombre: displayName,
+    numero: groupNum,
+    color: theme.hex,
+    proyecto_titulo: '',
+    descripcion: `Grado ${cleanGrado} · Clave ${codigoGrupo}`,
+    grado: cleanGrado,
+    codigo_grupo: codigoGrupo,
+  };
+
   const firstAttempt = await supabase
     .from('grupos')
-    .insert(fullPayload)
+    .insert(richPayload)
     .select()
     .single();
 
-  if (firstAttempt.error) {
-    if (
-      firstAttempt.error.code === 'PGRST204' ||
-      firstAttempt.error.message.includes('column')
-    ) {
-      const compatPayload = {
-        nombre: `Grupo ${params.grupoNumero} · ${cleanGrado}`,
-        numero: numeroTaken ? null : params.grupoNumero,
-        color: theme.hex,
-        proyecto_titulo: '',
-        descripcion: `Grado ${cleanGrado} · Código ${cleanCode}`,
-        tema: cleanGrado,
-        necesidad: cleanCode,
-        tipo: `G${params.grupoNumero}`,
-      };
-      const retry = await supabase
-        .from('grupos')
-        .insert(compatPayload)
-        .select()
-        .single();
-      if (retry.error) throw new Error(retry.error.message);
-      insertedGrupo = retry.data as Record<string, unknown>;
-    } else {
-      throw new Error(firstAttempt.error.message);
-    }
-  } else {
+  if (!firstAttempt.error && firstAttempt.data) {
     insertedGrupo = firstAttempt.data as Record<string, unknown>;
+  } else if (
+    firstAttempt.error &&
+    (firstAttempt.error.code === 'PGRST204' ||
+      firstAttempt.error.message.toLowerCase().includes('column'))
+  ) {
+    // Table grupos only has (id, nombre, numero) -> store code safely inside nombre tag as well
+    const minimalAttempt = await supabase
+      .from('grupos')
+      .insert({
+        nombre: `${displayName} [${codigoGrupo}]`,
+        numero: groupNum,
+      })
+      .select()
+      .single();
+
+    if (!minimalAttempt.error && minimalAttempt.data) {
+      insertedGrupo = minimalAttempt.data as Record<string, unknown>;
+    } else if (minimalAttempt.error?.code === '23505') {
+      const existingBase = groupRows.find((r) => Number(r.numero) === groupNum);
+      if (!existingBase) throw new Error(minimalAttempt.error.message);
+      insertedGrupo = existingBase;
+    } else if (minimalAttempt.error) {
+      throw new Error(minimalAttempt.error.message);
+    }
+  } else if (firstAttempt.error?.code === '23505') {
+    const existingBase = groupRows.find((r) => Number(r.numero) === groupNum);
+    if (!existingBase) throw new Error(firstAttempt.error.message);
+    insertedGrupo = existingBase;
+  } else if (firstAttempt.error) {
+    throw new Error(firstAttempt.error.message);
   }
 
-  const grupoId = insertedGrupo.id as string | number;
+  if (!insertedGrupo || insertedGrupo.id === undefined || insertedGrupo.id === null) {
+    throw new Error('No se pudo obtener el ID del grupo creado en Supabase.');
+  }
+
+  const grupoId = Number(insertedGrupo.id);
 
   const { data: alumnoData, error: alErr } = await supabase
     .from('alumnos')
     .insert({
       nombre: cleanName,
+      documento: cleanDoc,
+      grado: cleanGrado,
+      correo: cleanCorreo,
       grupo_id: grupoId,
-      grupo_numero: params.grupoNumero,
-      codigo: cleanCode,
+      grupo_numero: groupNum,
+      codigo: codigoGrupo,
+      rol: 'alumno',
     })
     .select()
     .single();
@@ -387,82 +494,218 @@ export async function createCodedGroup(params: {
   return {
     grupo: {
       id: grupoId,
-      numero: params.grupoNumero,
-      nombre: String(insertedGrupo.nombre),
+      numero: groupNum,
+      nombre: displayName,
       color: theme.hex,
       grado: cleanGrado,
-      codigo_grupo: cleanCode,
+      codigo_grupo: codigoGrupo,
       proyecto_titulo: '',
     },
     alumno: alumnoData as AlumnoRecord,
+    codigoGrupo,
   };
 }
 
-export async function joinGroupByCode(params: {
+export async function joinGroupWithCode(params: {
+  documento: string;
   nombre: string;
+  grado: string;
+  correo?: string;
   codigoGrupo: string;
 }): Promise<{ grupo: GrupoRecord; alumno: AlumnoRecord }> {
+  const cleanDoc = params.documento.trim();
+  if (cleanDoc.length < 4 || cleanDoc.length > 30) {
+    throw new Error('Escribe un número de documento válido (mínimo 4 caracteres).');
+  }
+
   const cleanName = params.nombre.trim();
+  if (cleanName.length < 2 || cleanName.length > 80) {
+    throw new Error('Escribe tu nombre completo (mínimo 2 caracteres).');
+  }
+
+  const cleanGrado = params.grado.trim().toUpperCase();
+  const cleanCorreo = (params.correo ?? '').trim();
   const cleanCode = params.codigoGrupo.trim().toUpperCase();
+  if (!cleanCode) {
+    throw new Error('Escribe la clave del grupo que te dio tu compañero.');
+  }
 
-  const { data: allGroups, error: gErr } = await supabase.from('grupos').select('*');
-  if (gErr) throw new Error(gErr.message);
+  const [gruposRes, alumnosRes] = await Promise.all([
+    supabase.from('grupos').select('*'),
+    supabase.from('alumnos').select('*'),
+  ]);
 
-  const rows = (allGroups ?? []) as Record<string, unknown>[];
-  const matched = rows.find((r) => {
-    const c1 = String(r.codigo_grupo ?? '').trim().toUpperCase();
-    const c2 = String(r.necesidad ?? '').trim().toUpperCase();
-    return c1 === cleanCode || c2 === cleanCode;
-  });
+  if (gruposRes.error) throw new Error(gruposRes.error.message);
+  if (alumnosRes.error) throw new Error(alumnosRes.error.message);
 
-  if (!matched) {
+  const groupRows = (gruposRes.data ?? []) as Record<string, unknown>[];
+  const alumnoRows = (alumnosRes.data ?? []) as Record<string, unknown>[];
+
+  const matchedGroupRow = groupRows.find(
+    (r) => extractCodeFromGroupRow(r) === cleanCode
+  );
+  const alumnosWithCode = alumnoRows.filter(
+    (r) => String(r.codigo ?? '').trim().toUpperCase() === cleanCode
+  );
+
+  if (!matchedGroupRow && alumnosWithCode.length === 0) {
     throw new Error(
-      `No existe ningún grupo con el código ${cleanCode}. Pide el código exacto a quien creó el grupo.`
+      `No existe ningún grupo con la clave ${cleanCode}. Verifica la clave o crea un grupo nuevo.`
     );
   }
 
-  const grupoNum = extractGroupNumber(matched, 0);
-  const grado = String(matched.grado ?? matched.tema ?? cleanCode.split('-G')[0] ?? '').trim();
-  const grupoId = matched.id as string | number;
+  const refAlumno = alumnosWithCode[0];
+  const fallbackGroupRow =
+    matchedGroupRow ||
+    (refAlumno?.grupo_id !== undefined && refAlumno?.grupo_id !== null
+      ? groupRows.find((r) => Number(r.id) === Number(refAlumno.grupo_id))
+      : undefined) ||
+    (refAlumno?.grupo_numero
+      ? groupRows.find((r) => Number(r.numero) === Number(refAlumno.grupo_numero))
+      : undefined);
 
-  const { data: existingAl, error: findAlErr } = await supabase
-    .from('alumnos')
-    .select('*')
-    .eq('grupo_id', grupoId)
-    .ilike('nombre', cleanName)
-    .maybeSingle();
+  const grupoNum = matchedGroupRow
+    ? extractGroupNumber(matchedGroupRow, 0)
+    : Number(refAlumno?.grupo_numero) ||
+      (fallbackGroupRow ? extractGroupNumber(fallbackGroupRow, 0) : 1);
 
-  if (findAlErr) throw new Error(findAlErr.message);
+  const grupoId = Number(
+    matchedGroupRow?.id ?? refAlumno?.grupo_id ?? fallbackGroupRow?.id
+  );
+  if (!Number.isFinite(grupoId)) {
+    throw new Error('No se pudo encontrar el ID del grupo en Supabase.');
+  }
+
+  const grado =
+    String(
+      matchedGroupRow?.grado ??
+        refAlumno?.grado ??
+        cleanCode.split('-G')[0] ??
+        cleanGrado
+    ).trim() || cleanGrado;
+
+  const studentMembers = alumnosWithCode.filter(
+    (r) => String(r.rol ?? 'alumno').trim().toLowerCase() !== 'docente'
+  );
+
+  const existingSameDoc = studentMembers.find(
+    (r) => String(r.documento ?? '').trim().toLowerCase() === cleanDoc.toLowerCase()
+  );
 
   let alumno: AlumnoRecord;
-  if (existingAl) {
-    alumno = existingAl as AlumnoRecord;
+  if (existingSameDoc) {
+    alumno = existingSameDoc as unknown as AlumnoRecord;
   } else {
+    if (studentMembers.length >= MAX_STUDENTS_PER_GROUP) {
+      throw new Error('Este grupo ya está lleno, máximo 4 alumnos');
+    }
+
     const { data: insertedAl, error: insAlErr } = await supabase
       .from('alumnos')
       .insert({
         nombre: cleanName,
+        documento: cleanDoc,
+        grado: cleanGrado,
+        correo: cleanCorreo,
         grupo_id: grupoId,
         grupo_numero: grupoNum,
         codigo: cleanCode,
+        rol: 'alumno',
       })
       .select()
       .single();
+
     if (insAlErr) throw new Error(insAlErr.message);
     alumno = insertedAl as AlumnoRecord;
   }
+
+  const rawNombre = String(
+    matchedGroupRow?.nombre ?? fallbackGroupRow?.nombre ?? `Grupo ${grupoNum} · ${grado}`
+  );
 
   return {
     grupo: {
       id: grupoId,
       numero: grupoNum,
-      nombre: String(matched.nombre ?? `Grupo ${grupoNum}`),
-      color: String(matched.color ?? getGroupTheme(grupoNum).hex),
+      nombre: cleanGroupDisplayName(rawNombre) || `Grupo ${grupoNum} · ${grado}`,
+      color: String(
+        matchedGroupRow?.color ??
+          fallbackGroupRow?.color ??
+          getGroupTheme(grupoNum).hex
+      ),
       grado,
       codigo_grupo: cleanCode,
-      proyecto_titulo: matched.proyecto_titulo ? String(matched.proyecto_titulo) : '',
+      proyecto_titulo: matchedGroupRow?.proyecto_titulo
+        ? String(matchedGroupRow.proyecto_titulo)
+        : '',
     },
     alumno,
+  };
+}
+
+export async function loginReturningStudent(params: {
+  documento: string;
+  codigoGrupo: string;
+}): Promise<{ grupo: GrupoRecord; alumno: AlumnoRecord }> {
+  const cleanDoc = params.documento.trim();
+  const cleanCode = params.codigoGrupo.trim().toUpperCase();
+
+  if (cleanDoc.length < 4) {
+    throw new Error('Escribe tu número de documento para ingresar.');
+  }
+  if (!cleanCode) {
+    throw new Error('Escribe la clave de tu grupo.');
+  }
+
+  const [alumnosRes, gruposRes] = await Promise.all([
+    supabase.from('alumnos').select('*').ilike('codigo', cleanCode),
+    supabase.from('grupos').select('*'),
+  ]);
+
+  if (alumnosRes.error) throw new Error(alumnosRes.error.message);
+  if (gruposRes.error) throw new Error(gruposRes.error.message);
+
+  const alumnoRows = (alumnosRes.data ?? []) as Record<string, unknown>[];
+  const matchedAlumno = alumnoRows.find(
+    (r) => String(r.documento ?? '').trim().toLowerCase() === cleanDoc.toLowerCase()
+  );
+
+  if (!matchedAlumno) {
+    throw new Error(
+      'No encontramos ese documento matriculado con esa clave de grupo. Verifica tus datos o matricúlate primero.'
+    );
+  }
+
+  const groupRows = (gruposRes.data ?? []) as Record<string, unknown>[];
+  const matchedGroup =
+    groupRows.find((g) => extractCodeFromGroupRow(g) === cleanCode) ||
+    groupRows.find((g) => Number(g.id) === Number(matchedAlumno.grupo_id)) ||
+    groupRows.find((g) => Number(g.numero) === Number(matchedAlumno.grupo_numero));
+
+  const grupoNum =
+    Number(matchedAlumno.grupo_numero) ||
+    (matchedGroup ? extractGroupNumber(matchedGroup, 0) : 1);
+  const grupoId = Number(matchedAlumno.grupo_id ?? matchedGroup?.id);
+  const grado = String(
+    matchedAlumno.grado ?? matchedGroup?.grado ?? cleanCode.split('-G')[0] ?? ''
+  ).trim();
+  const rawNombre = String(
+    matchedGroup?.nombre ?? `Grupo ${grupoNum}${grado ? ` · ${grado}` : ''}`
+  );
+
+  return {
+    grupo: {
+      id: Number.isFinite(grupoId) ? grupoId : grupoNum,
+      numero: grupoNum,
+      nombre: cleanGroupDisplayName(rawNombre) || `Grupo ${grupoNum}`,
+      color: String(matchedGroup?.color ?? getGroupTheme(grupoNum).hex),
+      grado,
+      codigo_grupo: cleanCode,
+      proyecto_titulo: matchedGroup?.proyecto_titulo
+        ? String(matchedGroup.proyecto_titulo)
+        : '',
+    },
+    alumno: matchedAlumno as unknown as AlumnoRecord,
   };
 }
 
@@ -503,7 +746,18 @@ export async function ensureGrupoRecord(
     .select()
     .single();
 
-  if (insErr) throw new Error(insErr.message);
+  if (insErr) {
+    if (insErr.code === 'PGRST204' || insErr.message.toLowerCase().includes('column')) {
+      const retry = await supabase
+        .from('grupos')
+        .insert({ numero: grupoNumero, nombre: theme.nombreDefault })
+        .select()
+        .single();
+      if (retry.error) throw new Error(retry.error.message);
+      return retry.data as GrupoRecord;
+    }
+    throw new Error(insErr.message);
+  }
   return inserted as GrupoRecord;
 }
 
@@ -540,7 +794,9 @@ export async function saveEtapaToSupabase(params: {
   const matchingRow = rows.find((r) => {
     const rowCode = String(r.codigo_grupo ?? '').trim().toUpperCase();
     const sameGroup = cleanCode
-      ? rowCode === cleanCode || String(r.grupo_id) === String(grupo.id)
+      ? rowCode
+        ? rowCode === cleanCode
+        : String(r.grupo_id) === String(grupo.id)
       : String(r.grupo_id) === String(grupo.id) ||
         (!rowCode && Number(r.grupo_numero) === params.grupoNumero);
 

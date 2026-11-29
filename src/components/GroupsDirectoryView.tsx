@@ -72,11 +72,16 @@ export function GroupsDirectoryView({
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
         {cards.map((card) => {
           const { theme } = card;
-          const members = alumnos.filter((a) =>
-            card.id !== undefined
-              ? String(a.grupo_id) === String(card.id)
-              : a.grupo_numero === card.numero && !a.codigo?.includes('-G')
-          );
+          const members = alumnos.filter((a) => {
+            if ((a.rol || 'alumno').toLowerCase() === 'docente') return false;
+            if (card.codigo_grupo) {
+              return (a.codigo || '').toUpperCase() === card.codigo_grupo.toUpperCase();
+            }
+            if (card.id !== undefined) {
+              return String(a.grupo_id) === String(card.id) && !a.codigo;
+            }
+            return a.grupo_numero === card.numero && !a.codigo?.includes('-G');
+          });
           const groupStages = etapas.filter((e) =>
             card.codigo_grupo
               ? e.codigo_grupo === card.codigo_grupo || String(e.grupo_id) === String(card.id)

@@ -2,7 +2,9 @@ export type UserRole = 'student' | 'teacher';
 
 export interface SessionUser {
   role: UserRole;
+  rol?: 'alumno' | 'docente';
   nombre: string;
+  documento?: string;
   grupoNumero?: number;
   grupoId?: string | number;
   codigoGrupo?: string;
@@ -25,9 +27,13 @@ export interface GrupoRecord {
 export interface AlumnoRecord {
   id: string | number;
   nombre: string;
+  documento?: string | null;
+  grado?: string | null;
+  correo?: string | null;
   grupo_id?: string | number | null;
   grupo_numero: number;
   codigo?: string | null;
+  rol?: string | null;
   created_at?: string;
 }
 

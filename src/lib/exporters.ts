@@ -53,11 +53,15 @@ export function exportReportPDF({ grupos, alumnos, etapas, evaluaciones }: Expor
   );
 
   const summaryRows = exportGroups.map((g) => {
-    const members = alumnos.filter((a) =>
-      g.id !== undefined && a.grupo_id !== null && a.grupo_id !== undefined
-        ? String(a.grupo_id) === String(g.id)
-        : !g.codigo_grupo && a.grupo_numero === g.numero
-    );
+    const members = alumnos.filter((a) => {
+      if ((a.rol || 'alumno').toLowerCase() === 'docente') return false;
+      if (g.codigo_grupo && a.codigo) {
+        return a.codigo.toUpperCase() === g.codigo_grupo.toUpperCase();
+      }
+      return g.id !== undefined && a.grupo_id !== null && a.grupo_id !== undefined
+        ? String(a.grupo_id) === String(g.id) && !a.codigo
+        : !g.codigo_grupo && !a.codigo && a.grupo_numero === g.numero;
+    });
     const groupStages = etapas.filter((e) =>
       g.codigo_grupo && e.codigo_grupo
         ? e.codigo_grupo === g.codigo_grupo
@@ -180,11 +184,15 @@ export function exportReportExcel({ grupos, alumnos, etapas, evaluaciones }: Exp
   const wb = XLSX.utils.book_new();
 
   const gruposSheetData = grupos.map((g) => {
-    const members = alumnos.filter((a) =>
-      a.grupo_id !== null && a.grupo_id !== undefined
-        ? String(a.grupo_id) === String(g.id)
-        : a.grupo_numero === g.numero
-    );
+    const members = alumnos.filter((a) => {
+      if ((a.rol || 'alumno').toLowerCase() === 'docente') return false;
+      if (g.codigo_grupo && a.codigo) {
+        return a.codigo.toUpperCase() === g.codigo_grupo.toUpperCase();
+      }
+      return a.grupo_id !== null && a.grupo_id !== undefined
+        ? String(a.grupo_id) === String(g.id) && !a.codigo
+        : !a.codigo && a.grupo_numero === g.numero;
+    });
     const groupStages = etapas.filter((e) =>
       g.codigo_grupo && e.codigo_grupo
         ? e.codigo_grupo === g.codigo_grupo
@@ -223,9 +231,13 @@ export function exportReportExcel({ grupos, alumnos, etapas, evaluaciones }: Exp
 
   const alumnosSheetData = alumnos.map((a) => ({
     ID: a.id,
+    Documento: a.documento || '',
     Nombre: a.nombre,
+    Grado: a.grado || '',
+    Correo: a.correo || '',
     Grupo: `Grupo ${a.grupo_numero}`,
     Codigo: a.codigo || '',
+    Rol: a.rol || 'alumno',
     Registrado: a.created_at ? new Date(a.created_at).toLocaleString('es-ES') : '',
   }));
   XLSX.utils.book_append_sheet(

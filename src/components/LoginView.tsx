@@ -1,13 +1,20 @@
 import { useState } from 'react';
 import {
   ArrowRight,
+  Check,
+  Copy,
   GraduationCap,
   KeyRound,
+  LogIn,
   Sparkles,
   UserPlus,
   Users,
 } from 'lucide-react';
-import { CLASS_ACCESS_CODE, GROUP_THEMES } from '../constants/steamConfig';
+import {
+  CLASS_ACCESS_CODE,
+  GRADE_OPTIONS,
+  GROUP_THEMES,
+} from '../constants/steamConfig';
 import type { GrupoRecord, SupabaseStatus } from '../types';
 import { SupabaseSetupBanner } from './SupabaseSetupBanner';
 
@@ -17,13 +24,22 @@ interface LoginViewProps {
   retryingSupabase: boolean;
   onRetrySupabase: () => void;
   onCreateCodedGroup: (params: {
+    documento: string;
     nombre: string;
     grado: string;
+    correo?: string;
     grupoNumero: number;
-    codigo: string;
   }) => Promise<{ codigoGrupo: string }>;
+  onEnterCreatedGroup: () => void;
   onJoinGroupByCode: (params: {
+    documento: string;
     nombre: string;
+    grado: string;
+    correo?: string;
+    codigoGrupo: string;
+  }) => Promise<void>;
+  onReturningLogin: (params: {
+    documento: string;
     codigoGrupo: string;
   }) => Promise<void>;
   onTeacherLogin: (nombre: string) => void;
@@ -35,25 +51,44 @@ export function LoginView({
   retryingSupabase,
   onRetrySupabase,
   onCreateCodedGroup,
+  onEnterCreatedGroup,
   onJoinGroupByCode,
+  onReturningLogin,
   onTeacherLogin,
 }: LoginViewProps) {
   const [roleMode, setRoleMode] = useState<'student' | 'teacher'>('student');
-  const [studentAction, setStudentAction] = useState<'create' | 'join'>('create');
+  const [studentAction, setStudentAction] = useState<'create' | 'join' | 'returning'>('create');
 
+  const [documento, setDocumento] = useState('');
   const [nombre, setNombre] = useState('');
-  const [grado, setGrado] = useState('10_5');
+  const [grado, setGrado] = useState<string>(GRADE_OPTIONS[0]);
+  const [correo, setCorreo] = useState('');
   const [grupoNumero, setGrupoNumero] = useState<number>(1);
   const [codigoClase, setCodigoClase] = useState('');
   const [codigoGrupoJoin, setCodigoGrupoJoin] = useState('');
+
+  const [createdCode, setCreatedCode] = useState<string | null>(null);
+  const [copiedCode, setCopiedCode] = useState(false);
 
   const [teacherName, setTeacherName] = useState('Profe STEAM');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [heroImgFailed, setHeroImgFailed] = useState(false);
 
+  const studentGroups = GROUP_THEMES.filter((g) => g.numero >= 1 && g.numero <= 8);
+  const testGroupTheme = GROUP_THEMES.find((g) => g.numero === 9);
   const selectedTheme = GROUP_THEMES.find((g) => g.numero === grupoNumero) ?? GROUP_THEMES[0];
-  const cleanGradoPreview = grado.trim().toUpperCase().replace(/\s+/g, '_') || '10_5';
+
+  const handleCopyCode = async () => {
+    if (!createdCode) return;
+    try {
+      await navigator.clipboard.writeText(createdCode);
+      setCopiedCode(true);
+      setTimeout(() => setCopiedCode(false), 2200);
+    } catch {
+      // ignore clipboard restrictions
+    }
+  };
 
   const handleSubmitCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -64,14 +99,16 @@ export function LoginView({
     }
     setLoading(true);
     try {
-      await onCreateCodedGroup({
+      const res = await onCreateCodedGroup({
+        documento,
         nombre,
         grado,
+        correo,
         grupoNumero,
-        codigo: codigoClase,
       });
+      setCreatedCode(res.codigoGrupo);
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'No se pudo crear el grupo.');
+      setError(err instanceof Error ? err.message : 'No se pudo crear el grupo en Supabase.');
     } finally {
       setLoading(false);
     }
@@ -83,11 +120,32 @@ export function LoginView({
     setLoading(true);
     try {
       await onJoinGroupByCode({
+        documento,
         nombre,
+        grado,
+        correo,
         codigoGrupo: codigoGrupoJoin,
       });
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'No se pudo unir al grupo.');
+      setError(err instanceof Error ? err.message : 'No se pudo matricular en el grupo.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleSubmitReturning = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    setLoading(true);
+    try {
+      await onReturningLogin({
+        documento,
+        codigoGrupo: codigoGrupoJoin,
+      });
+    } catch (err: unknown) {
+      setError(
+        err instanceof Error ? err.message : 'No pudimos verificar tu matrícula en Supabase.'
+      );
     } finally {
       setLoading(false);
     }
@@ -107,7 +165,7 @@ export function LoginView({
       />
 
       <div className="grid grid-cols-1 gap-8 lg:grid-cols-12 lg:items-stretch">
-        {/* Left column: Login Form */}
+        {/* Left column: Enrollment & Login Form */}
         <div className="lg:col-span-6 flex flex-col justify-between rounded-3xl border border-slate-200 bg-white p-6 sm:p-8 shadow-sm">
           <div>
             <div className="mb-6 flex items-center justify-between gap-4">
@@ -123,7 +181,7 @@ export function LoginView({
                     STEAMANOIDE
                   </h1>
                   <p className="text-xs text-slate-500">
-                    Secundaria · 9 Grupos · 7 Etapas STEAM
+                    Matrícula en Supabase · Máximo 4 alumnos por grupo
                   </p>
                 </div>
               </div>
@@ -162,22 +220,71 @@ export function LoginView({
             </div>
 
             {roleMode === 'student' ? (
-              <div className="space-y-5">
-                  {/* Create Group vs Join with Code */}
-                  <div className="grid grid-cols-2 gap-2">
+              createdCode ? (
+                <div className="space-y-5 rounded-2xl border border-emerald-200 bg-emerald-50/70 p-5">
+                  <div className="space-y-1">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-emerald-800">
+                      <Check className="h-4 w-4" />
+                      Grupo creado y matrícula guardada en Supabase
+                    </span>
+                    <h2 className="font-display text-xl font-extrabold text-slate-900">
+                      ¡Comparte esta clave con tu equipo!
+                    </h2>
+                    <p className="text-xs sm:text-sm text-slate-600">
+                      Hasta 3 compañeros más pueden unirse a tu grupo usando esta clave (máximo 4 alumnos por grupo). Guárdala también para entrar desde otro dispositivo.
+                    </p>
+                  </div>
+
+                  <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between rounded-xl border border-emerald-300 bg-white px-4 py-3">
+                    <span className="font-mono text-xl sm:text-2xl font-extrabold tracking-wider text-slate-900 select-all">
+                      {createdCode}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleCopyCode}
+                      className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-800 hover:bg-slate-100"
+                    >
+                      {copiedCode ? (
+                        <>
+                          <Check className="h-4 w-4 text-emerald-600" />
+                          <span>Clave copiada</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="h-4 w-4" />
+                          <span>Copiar clave</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={onEnterCreatedGroup}
+                    style={{ backgroundColor: selectedTheme.hex }}
+                    className="flex w-full min-h-[50px] items-center justify-center gap-2 rounded-xl px-5 py-3 text-base font-bold text-white shadow-sm hover:opacity-95 transition-opacity"
+                  >
+                    <span>Entrar a mi grupo</span>
+                    <ArrowRight className="h-5 w-5" />
+                  </button>
+                </div>
+              ) : (
+                <div className="space-y-5">
+                  {/* 3 Student Actions: Create, Join, Returning */}
+                  <div className="grid grid-cols-3 gap-1.5">
                     <button
                       type="button"
                       onClick={() => {
                         setStudentAction('create');
                         setError('');
                       }}
-                      className={`flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs sm:text-sm font-semibold transition-colors ${
+                      className={`flex min-h-[44px] flex-col sm:flex-row items-center justify-center gap-1 rounded-xl border px-2 py-2 text-[11px] sm:text-xs font-semibold transition-colors ${
                         studentAction === 'create'
                           ? 'border-slate-900 bg-slate-900 text-white'
                           : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
                       }`}
                     >
-                      <UserPlus className="h-4 w-4 shrink-0" />
+                      <UserPlus className="h-3.5 w-3.5 shrink-0" />
                       <span>Crear grupo</span>
                     </button>
                     <button
@@ -186,53 +293,109 @@ export function LoginView({
                         setStudentAction('join');
                         setError('');
                       }}
-                      className={`flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs sm:text-sm font-semibold transition-colors ${
+                      className={`flex min-h-[44px] flex-col sm:flex-row items-center justify-center gap-1 rounded-xl border px-2 py-2 text-[11px] sm:text-xs font-semibold transition-colors ${
                         studentAction === 'join'
                           ? 'border-slate-900 bg-slate-900 text-white'
                           : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
                       }`}
                     >
-                      <KeyRound className="h-4 w-4 shrink-0" />
-                      <span>Unirse con código</span>
+                      <KeyRound className="h-3.5 w-3.5 shrink-0" />
+                      <span>Unirse con clave</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setStudentAction('returning');
+                        setError('');
+                      }}
+                      className={`flex min-h-[44px] flex-col sm:flex-row items-center justify-center gap-1 rounded-xl border px-2 py-2 text-[11px] sm:text-xs font-semibold transition-colors ${
+                        studentAction === 'returning'
+                          ? 'border-slate-900 bg-slate-900 text-white'
+                          : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      <LogIn className="h-3.5 w-3.5 shrink-0" />
+                      <span>Volver a entrar</span>
                     </button>
                   </div>
 
-                  {studentAction === 'create' ? (
+                  {studentAction === 'create' && (
                     <form onSubmit={handleSubmitCreate} className="space-y-4">
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                        <div>
+                          <label
+                            htmlFor="doc-create"
+                            className="mb-1.5 block text-sm font-semibold text-slate-800"
+                          >
+                            Número de documento
+                          </label>
+                          <input
+                            id="doc-create"
+                            type="text"
+                            inputMode="numeric"
+                            required
+                            value={documento}
+                            onChange={(e) => setDocumento(e.target.value)}
+                            placeholder="Ej. 1045678912"
+                            className="w-full min-h-[46px] rounded-xl border border-slate-300 bg-white px-3.5 font-mono text-sm text-slate-900 placeholder:text-slate-400 focus:border-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/10"
+                          />
+                        </div>
+
+                        <div>
+                          <label
+                            htmlFor="grade-create"
+                            className="mb-1.5 block text-sm font-semibold text-slate-800"
+                          >
+                            Grado
+                          </label>
+                          <select
+                            id="grade-create"
+                            value={grado}
+                            onChange={(e) => setGrado(e.target.value)}
+                            className="w-full min-h-[46px] rounded-xl border border-slate-300 bg-white px-3.5 text-sm font-semibold text-slate-900 focus:border-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/10"
+                          >
+                            {GRADE_OPTIONS.map((g) => (
+                              <option key={g} value={g}>
+                                {g}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      </div>
+
                       <div>
                         <label
-                          htmlFor="student-name-create"
+                          htmlFor="name-create"
                           className="mb-1.5 block text-sm font-semibold text-slate-800"
                         >
-                          Tu nombre y apellido
+                          Nombre completo
                         </label>
                         <input
-                          id="student-name-create"
+                          id="name-create"
                           type="text"
                           required
                           value={nombre}
                           onChange={(e) => setNombre(e.target.value)}
-                          placeholder="Ej. Valeria Mendoza"
-                          className="w-full min-h-[48px] rounded-xl border border-slate-300 bg-white px-4 text-base text-slate-900 placeholder:text-slate-400 focus:border-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/10"
+                          placeholder="Ej. Valeria Mendoza López"
+                          className="w-full min-h-[46px] rounded-xl border border-slate-300 bg-white px-3.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/10"
                         />
                       </div>
 
                       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                         <div>
                           <label
-                            htmlFor="student-grade"
+                            htmlFor="email-create"
                             className="mb-1.5 block text-sm font-semibold text-slate-800"
                           >
-                            Grado (ej: 10_5)
+                            Correo <span className="font-normal text-slate-400">(opcional)</span>
                           </label>
                           <input
-                            id="student-grade"
-                            type="text"
-                            required
-                            value={grado}
-                            onChange={(e) => setGrado(e.target.value)}
-                            placeholder="10_5"
-                            className="w-full min-h-[48px] rounded-xl border border-slate-300 bg-white px-4 font-mono text-base uppercase text-slate-900 focus:border-slate-900 focus:outline-none"
+                            id="email-create"
+                            type="email"
+                            value={correo}
+                            onChange={(e) => setCorreo(e.target.value)}
+                            placeholder="estudiante@colegio.edu"
+                            className="w-full min-h-[46px] rounded-xl border border-slate-300 bg-white px-3.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/10"
                           />
                         </div>
 
@@ -249,21 +412,24 @@ export function LoginView({
                             required
                             value={codigoClase}
                             onChange={(e) => setCodigoClase(e.target.value)}
-                            placeholder="Ingresa la clave de clase"
-                            className="w-full min-h-[48px] rounded-xl border border-slate-300 bg-white px-4 font-mono text-base text-slate-900 focus:border-slate-900 focus:outline-none"
+                            placeholder="Clave del profe"
+                            className="w-full min-h-[46px] rounded-xl border border-slate-300 bg-white px-3.5 font-mono text-sm text-slate-900 focus:border-slate-900 focus:outline-none"
                           />
                         </div>
                       </div>
 
                       <div>
                         <div className="mb-2 flex items-center justify-between text-sm">
-                          <span className="font-semibold text-slate-800">Elige tu grupo</span>
+                          <span className="font-semibold text-slate-800">
+                            Elige tu grupo (1 al 8)
+                          </span>
                           <span className="font-mono text-xs text-slate-500">
-                            {cleanGradoPreview}-G{grupoNumero}-XXXX
+                            {grado}-G{grupoNumero}-XXXX
                           </span>
                         </div>
-                        <div className="grid grid-cols-3 gap-2">
-                          {GROUP_THEMES.map((theme) => {
+
+                        <div className="grid grid-cols-4 gap-2">
+                          {studentGroups.map((theme) => {
                             const customGroup = grupos.find(
                               (g) => !g.codigo_grupo && g.numero === theme.numero
                             );
@@ -283,7 +449,7 @@ export function LoginView({
                                 <span className="font-display text-sm font-bold tabular-nums">
                                   G{theme.numero}
                                 </span>
-                                <span className="max-w-full truncate text-[11px] font-medium opacity-90">
+                                <span className="max-w-full truncate text-[10px] font-medium opacity-90">
                                   {customGroup?.nombre && customGroup.nombre !== `Grupo ${theme.numero}`
                                     ? customGroup.nombre
                                     : theme.colorName.split(' ')[0]}
@@ -292,6 +458,26 @@ export function LoginView({
                             );
                           })}
                         </div>
+
+                        {testGroupTheme && (
+                          <button
+                            type="button"
+                            onClick={() => setGrupoNumero(9)}
+                            style={{
+                              backgroundColor:
+                                grupoNumero === 9 ? testGroupTheme.hex : testGroupTheme.softBg,
+                              borderColor:
+                                grupoNumero === 9
+                                  ? testGroupTheme.hex
+                                  : testGroupTheme.softBorder,
+                              color:
+                                grupoNumero === 9 ? '#FFFFFF' : testGroupTheme.textAccent,
+                            }}
+                            className="mt-2 flex w-full min-h-[40px] items-center justify-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors"
+                          >
+                            <span>G9 · Grupo de prueba</span>
+                          </button>
+                        )}
                       </div>
 
                       {error && (
@@ -311,33 +497,94 @@ export function LoginView({
                       >
                         <span>
                           {loading
-                            ? 'Creando código único...'
-                            : `Crear ${cleanGradoPreview}-G${grupoNumero} y generar código`}
+                            ? 'Creando grupo en Supabase...'
+                            : `Crear ${grado}-G${grupoNumero} y generar clave`}
                         </span>
                         <ArrowRight className="h-5 w-5" />
                       </button>
                     </form>
-                  ) : (
+                  )}
+
+                  {studentAction === 'join' && (
                     <form onSubmit={handleSubmitJoin} className="space-y-4">
                       <p className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-xs sm:text-sm text-slate-600">
-                        Si un compañero ya creó el grupo, escribe tu nombre y pega el código único de 4 caracteres al final (ejemplo: <span className="font-mono font-semibold text-slate-900">10_5-G1-A7K2</span>).
+                        Si un compañero ya creó el grupo, llena tus datos y escribe la clave del grupo (máximo 4 alumnos por grupo).
                       </p>
+
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                        <div>
+                          <label
+                            htmlFor="doc-join"
+                            className="mb-1.5 block text-sm font-semibold text-slate-800"
+                          >
+                            Número de documento
+                          </label>
+                          <input
+                            id="doc-join"
+                            type="text"
+                            inputMode="numeric"
+                            required
+                            value={documento}
+                            onChange={(e) => setDocumento(e.target.value)}
+                            placeholder="Ej. 1045678912"
+                            className="w-full min-h-[46px] rounded-xl border border-slate-300 bg-white px-3.5 font-mono text-sm text-slate-900 placeholder:text-slate-400 focus:border-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/10"
+                          />
+                        </div>
+
+                        <div>
+                          <label
+                            htmlFor="grade-join"
+                            className="mb-1.5 block text-sm font-semibold text-slate-800"
+                          >
+                            Grado
+                          </label>
+                          <select
+                            id="grade-join"
+                            value={grado}
+                            onChange={(e) => setGrado(e.target.value)}
+                            className="w-full min-h-[46px] rounded-xl border border-slate-300 bg-white px-3.5 text-sm font-semibold text-slate-900 focus:border-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/10"
+                          >
+                            {GRADE_OPTIONS.map((g) => (
+                              <option key={g} value={g}>
+                                {g}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      </div>
 
                       <div>
                         <label
-                          htmlFor="student-name-join"
+                          htmlFor="name-join"
                           className="mb-1.5 block text-sm font-semibold text-slate-800"
                         >
-                          Tu nombre y apellido
+                          Nombre completo
                         </label>
                         <input
-                          id="student-name-join"
+                          id="name-join"
                           type="text"
                           required
                           value={nombre}
                           onChange={(e) => setNombre(e.target.value)}
-                          placeholder="Ej. Mateo Rojas"
-                          className="w-full min-h-[48px] rounded-xl border border-slate-300 bg-white px-4 text-base text-slate-900 placeholder:text-slate-400 focus:border-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/10"
+                          placeholder="Ej. Mateo Rojas Gómez"
+                          className="w-full min-h-[46px] rounded-xl border border-slate-300 bg-white px-3.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/10"
+                        />
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor="email-join"
+                          className="mb-1.5 block text-sm font-semibold text-slate-800"
+                        >
+                          Correo <span className="font-normal text-slate-400">(opcional)</span>
+                        </label>
+                        <input
+                          id="email-join"
+                          type="email"
+                          value={correo}
+                          onChange={(e) => setCorreo(e.target.value)}
+                          placeholder="estudiante@colegio.edu"
+                          className="w-full min-h-[46px] rounded-xl border border-slate-300 bg-white px-3.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/10"
                         />
                       </div>
 
@@ -347,7 +594,7 @@ export function LoginView({
                           className="mb-1.5 flex items-center gap-1.5 text-sm font-semibold text-slate-800"
                         >
                           <KeyRound className="h-4 w-4 text-slate-500" />
-                          Código único del grupo
+                          Clave del grupo
                         </label>
                         <input
                           id="group-code-join"
@@ -355,7 +602,7 @@ export function LoginView({
                           required
                           value={codigoGrupoJoin}
                           onChange={(e) => setCodigoGrupoJoin(e.target.value.toUpperCase())}
-                          placeholder="10_5-G1-XXXX"
+                          placeholder="10-1-G1-XXXX"
                           className="w-full min-h-[48px] rounded-xl border border-slate-300 bg-white px-4 font-mono text-base uppercase tracking-wider text-slate-900 placeholder:text-slate-400 focus:border-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/10"
                         />
                       </div>
@@ -374,12 +621,79 @@ export function LoginView({
                         disabled={loading}
                         className="flex w-full min-h-[50px] items-center justify-center gap-2 rounded-xl bg-slate-900 px-5 py-3 text-base font-bold text-white shadow-sm hover:bg-slate-800 active:scale-[0.99] disabled:opacity-60 transition-all"
                       >
-                        <span>{loading ? 'Buscando grupo...' : 'Unirme al grupo'}</span>
+                        <span>
+                          {loading ? 'Matriculando en Supabase...' : 'Matricularme y entrar'}
+                        </span>
+                        <ArrowRight className="h-5 w-5" />
+                      </button>
+                    </form>
+                  )}
+
+                  {studentAction === 'returning' && (
+                    <form onSubmit={handleSubmitReturning} className="space-y-4">
+                      <p className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-xs sm:text-sm text-slate-600">
+                        ¿Ya te matriculaste antes o entras desde otro dispositivo? Escribe tu número de documento y la clave de tu grupo.
+                      </p>
+
+                      <div>
+                        <label
+                          htmlFor="doc-returning"
+                          className="mb-1.5 block text-sm font-semibold text-slate-800"
+                        >
+                          Número de documento
+                        </label>
+                        <input
+                          id="doc-returning"
+                          type="text"
+                          inputMode="numeric"
+                          required
+                          value={documento}
+                          onChange={(e) => setDocumento(e.target.value)}
+                          placeholder="Ej. 1045678912"
+                          className="w-full min-h-[48px] rounded-xl border border-slate-300 bg-white px-4 font-mono text-base text-slate-900 placeholder:text-slate-400 focus:border-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/10"
+                        />
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor="group-code-returning"
+                          className="mb-1.5 flex items-center gap-1.5 text-sm font-semibold text-slate-800"
+                        >
+                          <KeyRound className="h-4 w-4 text-slate-500" />
+                          Clave del grupo
+                        </label>
+                        <input
+                          id="group-code-returning"
+                          type="text"
+                          required
+                          value={codigoGrupoJoin}
+                          onChange={(e) => setCodigoGrupoJoin(e.target.value.toUpperCase())}
+                          placeholder="10-1-G1-XXXX"
+                          className="w-full min-h-[48px] rounded-xl border border-slate-300 bg-white px-4 font-mono text-base uppercase tracking-wider text-slate-900 placeholder:text-slate-400 focus:border-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/10"
+                        />
+                      </div>
+
+                      {error && (
+                        <div
+                          role="alert"
+                          className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-800"
+                        >
+                          {error}
+                        </div>
+                      )}
+
+                      <button
+                        type="submit"
+                        disabled={loading}
+                        className="flex w-full min-h-[50px] items-center justify-center gap-2 rounded-xl bg-slate-900 px-5 py-3 text-base font-bold text-white shadow-sm hover:bg-slate-800 active:scale-[0.99] disabled:opacity-60 transition-all"
+                      >
+                        <span>{loading ? 'Verificando en Supabase...' : 'Entrar a mi grupo'}</span>
                         <ArrowRight className="h-5 w-5" />
                       </button>
                     </form>
                   )}
                 </div>
+              )
             ) : (
               <form onSubmit={handleSubmitTeacher} className="space-y-5">
                 <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 text-sm text-slate-700 leading-relaxed">
@@ -419,7 +733,7 @@ export function LoginView({
           </div>
 
           <p className="mt-6 border-t border-slate-100 pt-4 text-xs text-slate-500">
-            Código único por grado y grupo · Etapa 1 individual por alumno · Etapas 2–7 colaborativas.
+            Matrícula guardada en Supabase · Máximo 4 alumnos por grupo · Acceso desde cualquier dispositivo.
           </p>
         </div>
 
@@ -455,9 +769,9 @@ export function LoginView({
           <div className="grid grid-cols-3 divide-x divide-slate-200 border-t border-slate-200 bg-white">
             <div className="p-4 text-center sm:text-left">
               <div className="font-display text-xl font-extrabold tabular-nums text-slate-900">
-                9
+                8+1
               </div>
-              <div className="mt-0.5 text-xs text-slate-600">Grupos con color</div>
+              <div className="mt-0.5 text-xs text-slate-600">Grupos y prueba</div>
             </div>
             <div className="p-4 text-center sm:text-left">
               <div className="font-display text-xl font-extrabold tabular-nums text-slate-900">
@@ -468,9 +782,9 @@ export function LoginView({
             <div className="p-4 text-center sm:text-left">
               <div className="flex items-center justify-center sm:justify-start gap-1.5 font-display text-xl font-extrabold text-slate-900">
                 <Users className="h-5 w-5 text-blue-600" />
-                <span>IA</span>
+                <span>4</span>
               </div>
-              <div className="mt-0.5 text-xs text-slate-600">Asesoría activa</div>
+              <div className="mt-0.5 text-xs text-slate-600">Cupos por grupo</div>
             </div>
           </div>
         </div>

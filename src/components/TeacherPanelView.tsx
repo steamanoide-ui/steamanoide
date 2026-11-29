@@ -95,13 +95,14 @@ export function TeacherPanelView({
 
   const getGroupMembers = (g: DisplayGroupItem) =>
     alumnos.filter((a) => {
-      if (g.id !== undefined && a.grupo_id !== null && a.grupo_id !== undefined) {
-        return String(a.grupo_id) === String(g.id);
-      }
+      if ((a.rol || 'alumno').toLowerCase() === 'docente') return false;
       if (g.codigo_grupo && a.codigo) {
-        return a.codigo === g.codigo_grupo;
+        return a.codigo.toUpperCase() === g.codigo_grupo.toUpperCase();
       }
-      return !g.codigo_grupo && a.grupo_numero === g.numero;
+      if (g.id !== undefined && a.grupo_id !== null && a.grupo_id !== undefined) {
+        return String(a.grupo_id) === String(g.id) && !a.codigo;
+      }
+      return !g.codigo_grupo && !a.codigo && a.grupo_numero === g.numero;
     });
 
   const getGroupStages = (g: DisplayGroupItem) =>

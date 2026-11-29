@@ -76,13 +76,14 @@ export function GroupWorkspaceView({
   const activeGrupoId = grupoId ?? grupoRecord?.id;
 
   const members = alumnos.filter((a) => {
-    if (activeGrupoId !== undefined && a.grupo_id !== null && a.grupo_id !== undefined) {
-      return String(a.grupo_id) === String(activeGrupoId);
-    }
+    if ((a.rol || 'alumno').toLowerCase() === 'docente') return false;
     if (activeCode && a.codigo) {
-      return a.codigo === activeCode;
+      return a.codigo.toUpperCase() === activeCode.toUpperCase();
     }
-    return a.grupo_numero === grupoNumero;
+    if (activeGrupoId !== undefined && a.grupo_id !== null && a.grupo_id !== undefined) {
+      return String(a.grupo_id) === String(activeGrupoId) && !a.codigo;
+    }
+    return !a.codigo && a.grupo_numero === grupoNumero;
   });
 
   const groupEtapas = etapas.filter((e) => {

@@ -8,15 +8,12 @@ import {
 } from 'lucide-react';
 import { getGroupTheme } from './constants/steamConfig';
 import {
+  createCodedGroupAndEnroll,
   fetchAllWorkspaceData,
+  joinGroupWithCode,
+  loginReturningStudent,
   type WorkspaceData,
 } from './lib/supabaseService';
-import {
-  createLocalGroup,
-  getLocalAlumnos,
-  getLocalGroups,
-  joinLocalGroupByCode,
-} from './lib/localGroupsStorage';
 import type { SessionUser } from './types';
 import { LoginView } from './components/LoginView';
 import { GroupsDirectoryView } from './components/GroupsDirectoryView';
@@ -28,6 +25,7 @@ type ActiveScreen = 'workspace' | 'groups' | 'teacher';
 
 export default function App() {
   const [session, setSession] = useState<SessionUser | null>(null);
+  const [pendingSession, setPendingSession] = useState<SessionUser | null>(null);
   const [screen, setScreen] = useState<ActiveScreen>('workspace');
   const [selectedGroupId, setSelectedGroupId] = useState<string | number | undefined>(undefined);
   const [selectedGroupNumero, setSelectedGroupNumero] = useState<number>(1);
@@ -51,39 +49,7 @@ export default function App() {
     setLoadingData(true);
     try {
       const data = await fetchAllWorkspaceData();
-      const localGroups = getLocalGroups();
-      const localAlumnos = getLocalAlumnos();
-
-      const existingGroupCodes = new Set(
-        data.grupos.map((g) => (g.codigo_grupo || '').toUpperCase()).filter(Boolean)
-      );
-      const mergedGrupos = [
-        ...data.grupos,
-        ...localGroups.filter(
-          (lg) => !existingGroupCodes.has((lg.codigo_grupo || '').toUpperCase())
-        ),
-      ];
-
-      const existingAlumnoKeys = new Set(
-        data.alumnos.map(
-          (a) => `${(a.codigo || '').toUpperCase()}::${a.nombre.trim().toLowerCase()}`
-        )
-      );
-      const mergedAlumnos = [
-        ...data.alumnos,
-        ...localAlumnos.filter(
-          (la) =>
-            !existingAlumnoKeys.has(
-              `${(la.codigo || '').toUpperCase()}::${la.nombre.trim().toLowerCase()}`
-            )
-        ),
-      ];
-
-      setWorkspace({
-        ...data,
-        grupos: mergedGrupos,
-        alumnos: mergedAlumnos,
-      });
+      setWorkspace(data);
     } finally {
       setLoadingData(false);
     }
@@ -94,73 +60,60 @@ export default function App() {
   }, [loadWorkspace]);
 
   const handleCreateCodedGroup = async (params: {
+    documento: string;
     nombre: string;
     grado: string;
+    correo?: string;
     grupoNumero: number;
-    codigo: string;
   }) => {
-    const { grupo, alumno } = createLocalGroup({
-      nombre: params.nombre,
-      grado: params.grado,
-      grupoNumero: params.grupoNumero,
-    });
+    const { grupo, alumno, codigoGrupo } = await createCodedGroupAndEnroll(params);
 
-    setWorkspace((prev) => ({
-      ...prev,
-      grupos: [...prev.grupos, grupo],
-      alumnos: [...prev.alumnos, alumno],
-    }));
-
-    setSession({
+    const nextUser: SessionUser = {
       role: 'student',
+      rol: 'alumno',
       nombre: alumno.nombre,
+      documento: alumno.documento || params.documento.trim(),
       grupoId: grupo.id,
       grupoNumero: grupo.numero,
-      codigoGrupo: grupo.codigo_grupo,
+      codigoGrupo,
       grado: grupo.grado,
       alumnoId: alumno.id,
-    });
-    setSelectedGroupId(grupo.id);
-    setSelectedGroupNumero(grupo.numero);
-    setSelectedGroupCode(grupo.codigo_grupo);
+    };
+
+    setPendingSession(nextUser);
+    await loadWorkspace();
+    return { codigoGrupo };
+  };
+
+  const handleEnterCreatedGroup = () => {
+    if (!pendingSession) return;
+    setSession(pendingSession);
+    setSelectedGroupId(pendingSession.grupoId);
+    setSelectedGroupNumero(pendingSession.grupoNumero || 1);
+    setSelectedGroupCode(pendingSession.codigoGrupo);
+    setPendingSession(null);
     setFocusChatFlag(false);
     setScreen('workspace');
-
-    return { codigoGrupo: grupo.codigo_grupo || '' };
   };
 
   const handleJoinGroupByCode = async (params: {
+    documento: string;
     nombre: string;
+    grado: string;
+    correo?: string;
     codigoGrupo: string;
   }) => {
-    const { grupo, alumno } = joinLocalGroupByCode({
-      nombre: params.nombre,
-      codigoGrupo: params.codigoGrupo,
-    });
-
-    setWorkspace((prev) => {
-      const hasGroup = prev.grupos.some(
-        (g) => (g.codigo_grupo || '').toUpperCase() === (grupo.codigo_grupo || '').toUpperCase()
-      );
-      const hasAlumno = prev.alumnos.some(
-        (a) =>
-          (a.codigo || '').toUpperCase() === (alumno.codigo || '').toUpperCase() &&
-          a.nombre.trim().toLowerCase() === alumno.nombre.trim().toLowerCase()
-      );
-      return {
-        ...prev,
-        grupos: hasGroup ? prev.grupos : [...prev.grupos, grupo],
-        alumnos: hasAlumno ? prev.alumnos : [...prev.alumnos, alumno],
-      };
-    });
+    const { grupo, alumno } = await joinGroupWithCode(params);
 
     setSession({
       role: 'student',
+      rol: 'alumno',
       nombre: alumno.nombre,
+      documento: alumno.documento || params.documento.trim(),
       grupoId: grupo.id,
       grupoNumero: grupo.numero,
       codigoGrupo: grupo.codigo_grupo,
-      grado: grupo.grado,
+      grado: grupo.grado || alumno.grado || undefined,
       alumnoId: alumno.id,
     });
     setSelectedGroupId(grupo.id);
@@ -168,11 +121,38 @@ export default function App() {
     setSelectedGroupCode(grupo.codigo_grupo);
     setFocusChatFlag(false);
     setScreen('workspace');
+    await loadWorkspace();
+  };
+
+  const handleReturningLogin = async (params: {
+    documento: string;
+    codigoGrupo: string;
+  }) => {
+    const { grupo, alumno } = await loginReturningStudent(params);
+
+    setSession({
+      role: 'student',
+      rol: 'alumno',
+      nombre: alumno.nombre,
+      documento: alumno.documento || params.documento.trim(),
+      grupoId: grupo.id,
+      grupoNumero: grupo.numero,
+      codigoGrupo: grupo.codigo_grupo,
+      grado: grupo.grado || alumno.grado || undefined,
+      alumnoId: alumno.id,
+    });
+    setSelectedGroupId(grupo.id);
+    setSelectedGroupNumero(grupo.numero);
+    setSelectedGroupCode(grupo.codigo_grupo);
+    setFocusChatFlag(false);
+    setScreen('workspace');
+    await loadWorkspace();
   };
 
   const handleTeacherLogin = (nombre: string) => {
     setSession({
       role: 'teacher',
+      rol: 'docente',
       nombre,
     });
     setScreen('teacher');
@@ -181,6 +161,7 @@ export default function App() {
 
   const handleLogout = () => {
     setSession(null);
+    setPendingSession(null);
     setFocusChatFlag(false);
   };
 
@@ -209,7 +190,9 @@ export default function App() {
           retryingSupabase={loadingData}
           onRetrySupabase={() => void loadWorkspace()}
           onCreateCodedGroup={handleCreateCodedGroup}
+          onEnterCreatedGroup={handleEnterCreatedGroup}
           onJoinGroupByCode={handleJoinGroupByCode}
+          onReturningLogin={handleReturningLogin}
           onTeacherLogin={handleTeacherLogin}
         />
       </div>

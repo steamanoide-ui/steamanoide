@@ -3,6 +3,10 @@ import type { GroupTheme, StageDefinition } from '../types';
 // Para cambiar la clave de clase, solo hay que cambiar este texto.
 export const CLASS_ACCESS_CODE = "STEAM-2026";
 
+export const GRADE_OPTIONS = ['10-1', '10-2', '10-3', '11-1', '11-2', '11-3'] as const;
+
+export const MAX_STUDENTS_PER_GROUP = 4;
+
 export const GROUP_THEMES: GroupTheme[] = [
   {
     numero: 1,
@@ -281,6 +285,12 @@ export const SUPABASE_SETUP_SQL = `-- Ejecuta este script en el SQL Editor de Su
 ALTER TABLE public.grupos ADD COLUMN IF NOT EXISTS grado TEXT DEFAULT '';
 ALTER TABLE public.grupos ADD COLUMN IF NOT EXISTS codigo_grupo TEXT;
 ALTER TABLE public.grupos DROP CONSTRAINT IF EXISTS grupos_numero_key;
+
+ALTER TABLE public.alumnos ADD COLUMN IF NOT EXISTS documento TEXT DEFAULT '';
+ALTER TABLE public.alumnos ADD COLUMN IF NOT EXISTS grado TEXT DEFAULT '';
+ALTER TABLE public.alumnos ADD COLUMN IF NOT EXISTS correo TEXT DEFAULT '';
+ALTER TABLE public.alumnos ADD COLUMN IF NOT EXISTS codigo TEXT DEFAULT '';
+ALTER TABLE public.alumnos ADD COLUMN IF NOT EXISTS rol TEXT DEFAULT 'alumno';
 
 ALTER TABLE public.etapas ADD COLUMN IF NOT EXISTS codigo_grupo TEXT DEFAULT '';
 ALTER TABLE public.etapas ADD COLUMN IF NOT EXISTS alumno_nombre TEXT DEFAULT '';
