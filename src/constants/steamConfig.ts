@@ -3,7 +3,27 @@ import type { GroupTheme, StageDefinition } from '../types';
 // Para cambiar la clave de clase, solo hay que cambiar este texto.
 export const CLASS_ACCESS_CODE = "STEAM-2026";
 
-export const GRADE_OPTIONS = ['10-1', '10-2', '10-3', '11-1', '11-2', '11-3'] as const;
+export const GRADE_OPTIONS = [
+  '10_1',
+  '10_2',
+  '10_3',
+  '10_4',
+  '10_5',
+  '10_6',
+  '10_7',
+  '10_8',
+  '11_1',
+  '11_2',
+  '11_3',
+  '11_4',
+  '11_5',
+  '11_6',
+  '11_7',
+  '11_8',
+  '11_9',
+  'PRUEBA_1',
+  'PRUEBA_2',
+] as const;
 
 export const MAX_STUDENTS_PER_GROUP = 4;
 

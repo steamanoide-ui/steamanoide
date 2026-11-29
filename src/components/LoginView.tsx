@@ -602,7 +602,7 @@ export function LoginView({
                           required
                           value={codigoGrupoJoin}
                           onChange={(e) => setCodigoGrupoJoin(e.target.value.toUpperCase())}
-                          placeholder="10-1-G1-XXXX"
+                          placeholder="10_1-G1-XXXX"
                           className="w-full min-h-[48px] rounded-xl border border-slate-300 bg-white px-4 font-mono text-base uppercase tracking-wider text-slate-900 placeholder:text-slate-400 focus:border-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/10"
                         />
                       </div>
@@ -668,7 +668,7 @@ export function LoginView({
                           required
                           value={codigoGrupoJoin}
                           onChange={(e) => setCodigoGrupoJoin(e.target.value.toUpperCase())}
-                          placeholder="10-1-G1-XXXX"
+                          placeholder="10_1-G1-XXXX"
                           className="w-full min-h-[48px] rounded-xl border border-slate-300 bg-white px-4 font-mono text-base uppercase tracking-wider text-slate-900 placeholder:text-slate-400 focus:border-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/10"
                         />
                       </div>
