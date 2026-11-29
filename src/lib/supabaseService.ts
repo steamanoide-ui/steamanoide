@@ -7,7 +7,9 @@ import type {
   EtapaRecord,
   EvaluacionRecord,
   GrupoRecord,
+  PropuestaRecord,
   SupabaseStatus,
+  VotoEtapa2Record,
 } from '../types';
 
 export interface WorkspaceData {
@@ -16,6 +18,8 @@ export interface WorkspaceData {
   alumnos: AlumnoRecord[];
   etapas: EtapaRecord[];
   evaluaciones: EvaluacionRecord[];
+  propuestas: PropuestaRecord[];
+  votosEtapa2: VotoEtapa2Record[];
 }
 
 const GROUP_CODE_REGEX = /^[A-Z0-9_-]{2,15}-G[1-9]-[A-Z0-9]{4}$/;
@@ -145,12 +149,15 @@ function splitChatAndComments(
 }
 
 export async function fetchAllWorkspaceData(): Promise<WorkspaceData> {
-  const [gruposRes, alumnosRes, etapasRes, evalsRes] = await Promise.all([
-    supabase.from('grupos').select('*').order('id', { ascending: true }),
-    supabase.from('alumnos').select('*').order('created_at', { ascending: true }),
-    supabase.from('etapas').select('*').order('etapa_numero', { ascending: true }),
-    supabase.from('evaluaciones').select('*').order('updated_at', { ascending: false }),
-  ]);
+  const [gruposRes, alumnosRes, etapasRes, evalsRes, propuestasRes, votosRes] =
+    await Promise.all([
+      supabase.from('grupos').select('*').order('id', { ascending: true }),
+      supabase.from('alumnos').select('*').order('created_at', { ascending: true }),
+      supabase.from('etapas').select('*').order('etapa_numero', { ascending: true }),
+      supabase.from('evaluaciones').select('*').order('updated_at', { ascending: false }),
+      supabase.from('propuestas').select('*').order('id', { ascending: true }),
+      supabase.from('votos_etapa2').select('*').order('id', { ascending: true }),
+    ]);
 
   const errors = [
     { table: 'grupos', err: gruposRes.error },
@@ -158,6 +165,21 @@ export async function fetchAllWorkspaceData(): Promise<WorkspaceData> {
     { table: 'etapas', err: etapasRes.error },
     { table: 'evaluaciones', err: evalsRes.error },
   ].filter((x) => x.err !== null);
+
+  const etapa2Errors = [
+    { table: 'propuestas', err: propuestasRes.error },
+    { table: 'votos_etapa2', err: votosRes.error },
+  ].filter((x) => x.err !== null);
+
+  const etapa2MissingTables = etapa2Errors
+    .filter(
+      (x) =>
+        x.err?.code === 'PGRST205' ||
+        x.err?.code === '42P01' ||
+        x.err?.code === '42501' ||
+        x.err?.message?.toLowerCase().includes('permission denied')
+    )
+    .map((x) => x.table);
 
   const permissionDenied = errors.some(
     (x) =>
@@ -175,12 +197,15 @@ export async function fetchAllWorkspaceData(): Promise<WorkspaceData> {
         connected: false,
         permissionDenied,
         missingTables,
+        etapa2MissingTables,
         errorMessage: errors.map((e) => `${e.table}: ${e.err?.message}`).join(' | '),
       },
       grupos: [],
       alumnos: [],
       etapas: [],
       evaluaciones: [],
+      propuestas: [],
+      votosEtapa2: [],
     };
   }
 
@@ -336,16 +361,52 @@ export async function fetchAllWorkspaceData(): Promise<WorkspaceData> {
     };
   });
 
+  const rawPropuestas = !propuestasRes.error
+    ? ((propuestasRes.data ?? []) as Record<string, unknown>[])
+    : [];
+  const propuestas: PropuestaRecord[] = rawPropuestas.map((row) => ({
+    id: row.id as string | number,
+    grupo: String(row.grupo ?? '').trim(),
+    nombre_alumno: String(row.nombre_alumno ?? '').trim(),
+    codigo_grupo: String(row.codigo_grupo ?? '').trim().toUpperCase(),
+    titulo: String(row.titulo ?? '').trim(),
+    descripcion: String(row.descripcion ?? ''),
+    materiales: String(row.materiales ?? ''),
+    costo: row.costo !== null && row.costo !== undefined ? String(row.costo) : '',
+    viabilidad_tecnica: String(row.viabilidad_tecnica ?? ''),
+    viabilidad_economica: String(row.viabilidad_economica ?? ''),
+    foto_url: row.foto_url ? String(row.foto_url) : '',
+    propuesta_activa: Boolean(row.propuesta_activa),
+    fecha: row.fecha ? String(row.fecha) : undefined,
+  }));
+
+  const rawVotos = !votosRes.error
+    ? ((votosRes.data ?? []) as Record<string, unknown>[])
+    : [];
+  const votosEtapa2: VotoEtapa2Record[] = rawVotos.map((row) => ({
+    id: row.id as string | number | undefined,
+    grupo: String(row.grupo ?? '').trim(),
+    codigo_grupo: row.codigo_grupo
+      ? String(row.codigo_grupo).trim().toUpperCase()
+      : undefined,
+    quien_vota: String(row.quien_vota ?? '').trim(),
+    propuesta_elegida: String(row.propuesta_elegida ?? '').trim(),
+    created_at: row.created_at ? String(row.created_at) : undefined,
+  }));
+
   return {
     status: {
       connected: true,
       permissionDenied: false,
       missingTables: [],
+      etapa2MissingTables,
     },
     grupos,
     alumnos,
     etapas,
     evaluaciones,
+    propuestas,
+    votosEtapa2,
   };
 }
 
@@ -1024,4 +1085,476 @@ export async function compressAndUploadPhoto(
   }
 
   return dataUrl;
+}
+
+export const TEACHER_WINNER_MARKER = '__PROFE_GANADORA__';
+
+export function matchesGroupScope(
+  item: { codigo_grupo?: string; grupo?: string },
+  codigoGrupo: string,
+  grupoNumero: number
+): boolean {
+  const cleanCode = codigoGrupo.trim().toUpperCase();
+  const itemCode = (item.codigo_grupo || '').trim().toUpperCase();
+  const itemGrupo = (item.grupo || '').trim().toUpperCase();
+
+  if (cleanCode) {
+    return itemCode === cleanCode || itemGrupo === cleanCode;
+  }
+  const legacyLabel = `GRUPO ${grupoNumero}`;
+  return !itemCode && itemGrupo === legacyLabel;
+}
+
+export function resolveEtapa2GroupState(
+  groupPropuestas: PropuestaRecord[],
+  groupVotos: VotoEtapa2Record[]
+): {
+  voteCounts: Record<string, number>;
+  studentVotes: VotoEtapa2Record[];
+  winner: PropuestaRecord | null;
+  isTie: boolean;
+  tiedProposals: PropuestaRecord[];
+} {
+  const studentVotes = groupVotos.filter(
+    (v) => v.quien_vota.trim().toUpperCase() !== TEACHER_WINNER_MARKER
+  );
+  const teacherMarker = groupVotos.find(
+    (v) => v.quien_vota.trim().toUpperCase() === TEACHER_WINNER_MARKER
+  );
+
+  const voteCounts: Record<string, number> = {};
+  for (const p of groupPropuestas) {
+    voteCounts[String(p.id)] = 0;
+  }
+
+  for (const v of studentVotes) {
+    const matched = groupPropuestas.find(
+      (p) =>
+        String(p.id) === v.propuesta_elegida ||
+        p.titulo.trim().toLowerCase() === v.propuesta_elegida.trim().toLowerCase()
+    );
+    if (matched) {
+      const key = String(matched.id);
+      voteCounts[key] = (voteCounts[key] ?? 0) + 1;
+    }
+  }
+
+  const explicitlyActive =
+    groupPropuestas.find((p) => p.propuesta_activa) ??
+    (teacherMarker
+      ? groupPropuestas.find(
+          (p) =>
+            String(p.id) === teacherMarker.propuesta_elegida ||
+            p.titulo.trim().toLowerCase() ===
+              teacherMarker.propuesta_elegida.trim().toLowerCase()
+        )
+      : undefined) ??
+    null;
+
+  if (explicitlyActive) {
+    return {
+      voteCounts,
+      studentVotes,
+      winner: explicitlyActive,
+      isTie: false,
+      tiedProposals: [],
+    };
+  }
+
+  if (studentVotes.length >= MAX_STUDENTS_PER_GROUP && groupPropuestas.length > 0) {
+    let maxVotes = 0;
+    for (const p of groupPropuestas) {
+      const c = voteCounts[String(p.id)] ?? 0;
+      if (c > maxVotes) maxVotes = c;
+    }
+    if (maxVotes > 0) {
+      const leaders = groupPropuestas.filter(
+        (p) => (voteCounts[String(p.id)] ?? 0) === maxVotes
+      );
+      if (leaders.length === 1) {
+        return {
+          voteCounts,
+          studentVotes,
+          winner: leaders[0],
+          isTie: false,
+          tiedProposals: [],
+        };
+      }
+      if (leaders.length > 1) {
+        return {
+          voteCounts,
+          studentVotes,
+          winner: null,
+          isTie: true,
+          tiedProposals: leaders,
+        };
+      }
+    }
+  }
+
+  return {
+    voteCounts,
+    studentVotes,
+    winner: null,
+    isTie: false,
+    tiedProposals: [],
+  };
+}
+
+export async function savePropuestaToSupabase(params: {
+  grupoNumero: number;
+  codigoGrupo?: string;
+  nombreAlumno: string;
+  titulo: string;
+  descripcion: string;
+  materiales: string;
+  costo: string;
+  viabilidadTecnica: string;
+  viabilidadEconomica: string;
+  fotoUrl?: string;
+}): Promise<PropuestaRecord> {
+  const cleanCode = (params.codigoGrupo || '').trim().toUpperCase();
+  const grupoLabel = cleanCode || `Grupo ${params.grupoNumero}`;
+  const cleanAlumno = params.nombreAlumno.trim();
+
+  const { data: existingRows, error: findErr } = await supabase
+    .from('propuestas')
+    .select('*');
+  if (findErr) throw new Error(findErr.message);
+
+  const existing = ((existingRows ?? []) as Record<string, unknown>[]).find((r) => {
+    const sameGroup = matchesGroupScope(
+      {
+        codigo_grupo: String(r.codigo_grupo ?? ''),
+        grupo: String(r.grupo ?? ''),
+      },
+      cleanCode,
+      params.grupoNumero
+    );
+    const sameStudent =
+      String(r.nombre_alumno ?? '').trim().toLowerCase() === cleanAlumno.toLowerCase();
+    return sameGroup && sameStudent;
+  });
+
+  const corePayload: Record<string, unknown> = {
+    grupo: grupoLabel,
+    nombre_alumno: cleanAlumno,
+    codigo_grupo: cleanCode,
+    titulo: params.titulo.trim(),
+    descripcion: params.descripcion.trim(),
+    materiales: params.materiales.trim(),
+    costo: params.costo.trim(),
+    viabilidad_tecnica: params.viabilidadTecnica.trim(),
+    viabilidad_economica: params.viabilidadEconomica.trim(),
+    fecha: new Date().toISOString(),
+  };
+
+  const extendedPayload: Record<string, unknown> = {
+    ...corePayload,
+    foto_url: params.fotoUrl ?? '',
+  };
+
+  const execWrite = (payload: Record<string, unknown>) =>
+    existing?.id
+      ? supabase.from('propuestas').update(payload).eq('id', existing.id).select().single()
+      : supabase.from('propuestas').insert(payload).select().single();
+
+  let res = await execWrite(extendedPayload);
+  if (
+    res.error &&
+    (res.error.code === 'PGRST204' ||
+      res.error.message.toLowerCase().includes('column'))
+  ) {
+    res = await execWrite(corePayload);
+  }
+  if (res.error) throw new Error(res.error.message);
+  return res.data as PropuestaRecord;
+}
+
+export async function castVotoEtapa2ToSupabase(params: {
+  grupoNumero: number;
+  codigoGrupo?: string;
+  quienVota: string;
+  propuestaId: string | number;
+  propuestaAutor: string;
+}): Promise<VotoEtapa2Record> {
+  const cleanVoter = params.quienVota.trim();
+  if (cleanVoter.toLowerCase() === params.propuestaAutor.trim().toLowerCase()) {
+    throw new Error('No puedes votar por tu propia propuesta.');
+  }
+
+  const cleanCode = (params.codigoGrupo || '').trim().toUpperCase();
+  const grupoLabel = cleanCode || `Grupo ${params.grupoNumero}`;
+  const targetIdStr = String(params.propuestaId);
+
+  const { data: allVotes, error: findErr } = await supabase
+    .from('votos_etapa2')
+    .select('*');
+  if (findErr) throw new Error(findErr.message);
+
+  const existing = ((allVotes ?? []) as Record<string, unknown>[]).find((r) => {
+    const sameGroup = matchesGroupScope(
+      {
+        codigo_grupo: String(r.codigo_grupo ?? ''),
+        grupo: String(r.grupo ?? ''),
+      },
+      cleanCode,
+      params.grupoNumero
+    );
+    const sameVoter =
+      String(r.quien_vota ?? '').trim().toLowerCase() === cleanVoter.toLowerCase();
+    return sameGroup && sameVoter;
+  });
+
+  const corePayload: Record<string, unknown> = {
+    grupo: grupoLabel,
+    quien_vota: cleanVoter,
+    propuesta_elegida: targetIdStr,
+  };
+  const extendedPayload: Record<string, unknown> = {
+    ...corePayload,
+    codigo_grupo: cleanCode,
+  };
+
+  const execWrite = (payload: Record<string, unknown>) =>
+    existing?.id
+      ? supabase.from('votos_etapa2').update(payload).eq('id', existing.id).select().single()
+      : supabase.from('votos_etapa2').insert(payload).select().single();
+
+  let res = await execWrite(extendedPayload);
+  if (
+    res.error &&
+    (res.error.code === 'PGRST204' ||
+      res.error.message.toLowerCase().includes('column'))
+  ) {
+    res = await execWrite(corePayload);
+  }
+  if (res.error) throw new Error(res.error.message);
+
+  // If 4 votes are now reached with a unique winner, persist propuesta_activa automatically
+  try {
+    const [{ data: latestProps }, { data: latestVotes }] = await Promise.all([
+      supabase.from('propuestas').select('*'),
+      supabase.from('votos_etapa2').select('*'),
+    ]);
+
+    const groupProps = ((latestProps ?? []) as Record<string, unknown>[])
+      .filter((r) =>
+        matchesGroupScope(
+          {
+            codigo_grupo: String(r.codigo_grupo ?? ''),
+            grupo: String(r.grupo ?? ''),
+          },
+          cleanCode,
+          params.grupoNumero
+        )
+      )
+      .map((r) => ({
+        id: r.id as string | number,
+        grupo: String(r.grupo ?? ''),
+        nombre_alumno: String(r.nombre_alumno ?? ''),
+        codigo_grupo: String(r.codigo_grupo ?? '').trim().toUpperCase(),
+        titulo: String(r.titulo ?? ''),
+        descripcion: String(r.descripcion ?? ''),
+        materiales: String(r.materiales ?? ''),
+        costo: String(r.costo ?? ''),
+        viabilidad_tecnica: String(r.viabilidad_tecnica ?? ''),
+        viabilidad_economica: String(r.viabilidad_economica ?? ''),
+        propuesta_activa: Boolean(r.propuesta_activa),
+      }));
+
+    const groupVotes = ((latestVotes ?? []) as Record<string, unknown>[])
+      .filter((r) =>
+        matchesGroupScope(
+          {
+            codigo_grupo: String(r.codigo_grupo ?? ''),
+            grupo: String(r.grupo ?? ''),
+          },
+          cleanCode,
+          params.grupoNumero
+        )
+      )
+      .map((r) => ({
+        id: r.id as string | number | undefined,
+        grupo: String(r.grupo ?? ''),
+        codigo_grupo: r.codigo_grupo
+          ? String(r.codigo_grupo).trim().toUpperCase()
+          : undefined,
+        quien_vota: String(r.quien_vota ?? ''),
+        propuesta_elegida: String(r.propuesta_elegida ?? ''),
+      }));
+
+    const resolved = resolveEtapa2GroupState(groupProps, groupVotes);
+    if (resolved.winner && !resolved.winner.propuesta_activa) {
+      await setPropuestaGanadoraToSupabase({
+        grupoNumero: params.grupoNumero,
+        codigoGrupo: cleanCode,
+        propuestaId: resolved.winner.id,
+        propuestaTitulo: resolved.winner.titulo,
+      });
+    }
+  } catch {
+    // Non-blocking: UI also resolves dynamically
+  }
+
+  return res.data as VotoEtapa2Record;
+}
+
+export async function resetVotosGrupoEtapa2(params: {
+  grupoNumero: number;
+  codigoGrupo?: string;
+}): Promise<void> {
+  const cleanCode = (params.codigoGrupo || '').trim().toUpperCase();
+  const { data: allVotes, error: findErr } = await supabase
+    .from('votos_etapa2')
+    .select('*');
+  if (findErr) throw new Error(findErr.message);
+
+  const idsToDelete = ((allVotes ?? []) as Record<string, unknown>[])
+    .filter((r) =>
+      matchesGroupScope(
+        {
+          codigo_grupo: String(r.codigo_grupo ?? ''),
+          grupo: String(r.grupo ?? ''),
+        },
+        cleanCode,
+        params.grupoNumero
+      )
+    )
+    .map((r) => r.id)
+    .filter((id) => id !== undefined && id !== null);
+
+  if (idsToDelete.length > 0) {
+    const { error: delErr } = await supabase
+      .from('votos_etapa2')
+      .delete()
+      .in('id', idsToDelete);
+    if (delErr) throw new Error(delErr.message);
+  }
+
+  // Also clear propuesta_activa on this group's proposals if column exists
+  const { data: allProps } = await supabase.from('propuestas').select('*');
+  const propIds = ((allProps ?? []) as Record<string, unknown>[])
+    .filter((r) =>
+      matchesGroupScope(
+        {
+          codigo_grupo: String(r.codigo_grupo ?? ''),
+          grupo: String(r.grupo ?? ''),
+        },
+        cleanCode,
+        params.grupoNumero
+      )
+    )
+    .map((r) => r.id)
+    .filter((id) => id !== undefined && id !== null);
+
+  if (propIds.length > 0) {
+    await supabase
+      .from('propuestas')
+      .update({ propuesta_activa: false })
+      .in('id', propIds);
+  }
+}
+
+export async function setPropuestaGanadoraToSupabase(params: {
+  grupoId?: string | number;
+  grupoNumero: number;
+  codigoGrupo?: string;
+  propuestaId: string | number;
+  propuestaTitulo: string;
+}): Promise<void> {
+  const cleanCode = (params.codigoGrupo || '').trim().toUpperCase();
+  const grupoLabel = cleanCode || `Grupo ${params.grupoNumero}`;
+
+  const { data: allProps, error: pErr } = await supabase.from('propuestas').select('*');
+  if (pErr) throw new Error(pErr.message);
+
+  const groupPropIds = ((allProps ?? []) as Record<string, unknown>[])
+    .filter((r) =>
+      matchesGroupScope(
+        {
+          codigo_grupo: String(r.codigo_grupo ?? ''),
+          grupo: String(r.grupo ?? ''),
+        },
+        cleanCode,
+        params.grupoNumero
+      )
+    )
+    .map((r) => r.id)
+    .filter((id) => id !== undefined && id !== null);
+
+  let usedPropuestaActivaCol = false;
+  if (groupPropIds.length > 0) {
+    const resetRes = await supabase
+      .from('propuestas')
+      .update({ propuesta_activa: false })
+      .in('id', groupPropIds);
+
+    if (!resetRes.error) {
+      const winRes = await supabase
+        .from('propuestas')
+        .update({ propuesta_activa: true })
+        .eq('id', params.propuestaId);
+      if (!winRes.error) {
+        usedPropuestaActivaCol = true;
+      }
+    }
+  }
+
+  if (!usedPropuestaActivaCol) {
+    // Fallback if user created propuestas without propuesta_activa column:
+    // store winner marker in votos_etapa2 so it persists across devices
+    const { data: allVotes } = await supabase.from('votos_etapa2').select('*');
+    const marker = ((allVotes ?? []) as Record<string, unknown>[]).find((r) => {
+      const sameGroup = matchesGroupScope(
+        {
+          codigo_grupo: String(r.codigo_grupo ?? ''),
+          grupo: String(r.grupo ?? ''),
+        },
+        cleanCode,
+        params.grupoNumero
+      );
+      return (
+        sameGroup &&
+        String(r.quien_vota ?? '').trim().toUpperCase() === TEACHER_WINNER_MARKER
+      );
+    });
+
+    if (marker?.id) {
+      await supabase
+        .from('votos_etapa2')
+        .update({ propuesta_elegida: String(params.propuestaId) })
+        .eq('id', marker.id);
+    } else {
+      const ins = await supabase.from('votos_etapa2').insert({
+        grupo: grupoLabel,
+        codigo_grupo: cleanCode,
+        quien_vota: TEACHER_WINNER_MARKER,
+        propuesta_elegida: String(params.propuestaId),
+      });
+      if (
+        ins.error &&
+        (ins.error.code === 'PGRST204' || ins.error.message.includes('column'))
+      ) {
+        await supabase.from('votos_etapa2').insert({
+          grupo: grupoLabel,
+          quien_vota: TEACHER_WINNER_MARKER,
+          propuesta_elegida: String(params.propuestaId),
+        });
+      }
+    }
+  }
+
+  // Sync winning proposal title to grupos.proyecto_titulo (best-effort)
+  if (params.propuestaTitulo.trim()) {
+    try {
+      await updateGrupoProyecto({
+        grupoId: params.grupoId,
+        grupoNumero: params.grupoNumero,
+        proyecto_titulo: params.propuestaTitulo.trim(),
+      });
+    } catch {
+      // non-blocking
+    }
+  }
 }

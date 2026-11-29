@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
+  Award,
   CheckCircle2,
   ClipboardCheck,
   FileSpreadsheet,
@@ -14,14 +15,19 @@ import {
 } from 'lucide-react';
 import {
   GROUP_THEMES,
+  MAX_STUDENTS_PER_GROUP,
   RUBRIC_CRITERIA,
   STAGES,
   getGroupTheme,
 } from '../constants/steamConfig';
 import { exportReportExcel, exportReportPDF } from '../lib/exporters';
 import {
+  matchesGroupScope,
+  resetVotosGrupoEtapa2,
+  resolveEtapa2GroupState,
   saveEtapaToSupabase,
   saveEvaluacionToSupabase,
+  setPropuestaGanadoraToSupabase,
 } from '../lib/supabaseService';
 import type {
   AlumnoRecord,
@@ -29,8 +35,11 @@ import type {
   EtapaRecord,
   EvaluacionRecord,
   GrupoRecord,
+  PropuestaRecord,
   SessionUser,
+  VotoEtapa2Record,
 } from '../types';
+import { formatCOP } from './Etapa2Workspace';
 
 interface TeacherPanelViewProps {
   session: SessionUser;
@@ -38,6 +47,8 @@ interface TeacherPanelViewProps {
   alumnos: AlumnoRecord[];
   etapas: EtapaRecord[];
   evaluaciones: EvaluacionRecord[];
+  propuestas: PropuestaRecord[];
+  votosEtapa2: VotoEtapa2Record[];
   onRefresh: () => Promise<void>;
   onOpenGroupWorkspace: (selection: {
     grupoId?: string | number;
@@ -61,11 +72,16 @@ export function TeacherPanelView({
   alumnos,
   etapas,
   evaluaciones,
+  propuestas,
+  votosEtapa2,
   onRefresh,
   onOpenGroupWorkspace,
 }: TeacherPanelViewProps) {
-  const [tab, setTab] = useState<'grupos' | 'etapas' | 'rubrica'>('grupos');
+  const [tab, setTab] = useState<'grupos' | 'propuestas' | 'etapas' | 'rubrica'>('grupos');
   const [refreshing, setRefreshing] = useState(false);
+  const [busyWinnerKey, setBusyWinnerKey] = useState<string | null>(null);
+  const [propActionMsg, setPropActionMsg] = useState('');
+  const [propActionErr, setPropActionErr] = useState('');
 
   // Build unified list: coded groups first + base/legacy groups 1..9
   const codedGroups: DisplayGroupItem[] = grupos
@@ -335,6 +351,15 @@ export function TeacherPanelView({
         </button>
         <button
           type="button"
+          onClick={() => setTab('propuestas')}
+          className={`min-h-[44px] flex-1 rounded-lg px-4 py-2 text-sm font-semibold transition-colors whitespace-nowrap ${
+            tab === 'propuestas' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'
+          }`}
+        >
+          Propuestas y Ganadoras ({propuestas.length})
+        </button>
+        <button
+          type="button"
           onClick={() => setTab('etapas')}
           className={`min-h-[44px] flex-1 rounded-lg px-4 py-2 text-sm font-semibold transition-colors whitespace-nowrap ${
             tab === 'etapas' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'
@@ -422,6 +447,44 @@ export function TeacherPanelView({
                     </span>
                   </div>
 
+                  {(() => {
+                    const gProps = propuestas.filter((p) =>
+                      matchesGroupScope(p, g.codigo_grupo, g.numero)
+                    );
+                    const gVotes = votosEtapa2.filter((v) =>
+                      matchesGroupScope(v, g.codigo_grupo, g.numero)
+                    );
+                    const { winner, isTie, studentVotes } = resolveEtapa2GroupState(
+                      gProps,
+                      gVotes
+                    );
+                    if (winner) {
+                      return (
+                        <div
+                          style={{ backgroundColor: theme.softBg, borderColor: theme.softBorder }}
+                          className="mt-3 rounded-xl border px-3.5 py-2.5 text-xs text-slate-800"
+                        >
+                          <div className="flex items-center gap-1.5 font-bold text-slate-900">
+                            <Award className="h-3.5 w-3.5 shrink-0" style={{ color: theme.hex }} />
+                            <span>Ganadora E2: {winner.titulo}</span>
+                          </div>
+                          <div className="mt-0.5 text-slate-600">
+                            Autor: {winner.nombre_alumno} · {formatCOP(winner.costo)}
+                          </div>
+                        </div>
+                      );
+                    }
+                    if (gProps.length > 0) {
+                      return (
+                        <div className="mt-3 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs text-slate-600 tabular-nums">
+                          Etapa 2: {gProps.length} propuestas · {studentVotes.length}/{MAX_STUDENTS_PER_GROUP} votos
+                          {isTie ? ' · Empate pendiente' : ''}
+                        </div>
+                      );
+                    }
+                    return null;
+                  })()}
+
                   {ev && (
                     <div className="mt-3 rounded-xl bg-slate-50 px-3.5 py-2.5 text-xs text-slate-700">
                       <span className="font-semibold text-slate-900 tabular-nums">
@@ -466,6 +529,218 @@ export function TeacherPanelView({
               </div>
             );
           })}
+        </div>
+      )}
+
+      {/* TAB 1B: Propuestas y Ganadoras de Etapa 2 */}
+      {tab === 'propuestas' && (
+        <div className="space-y-4">
+          {propActionErr && (
+            <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-800">
+              {propActionErr}
+            </div>
+          )}
+          {propActionMsg && (
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-800">
+              {propActionMsg}
+            </div>
+          )}
+
+          {displayGroups
+            .filter(
+              (g) =>
+                Boolean(g.codigo_grupo) ||
+                propuestas.some((p) => matchesGroupScope(p, g.codigo_grupo, g.numero))
+            )
+            .map((g) => {
+              const theme = getGroupTheme(g.numero);
+              const gProps = propuestas.filter((p) =>
+                matchesGroupScope(p, g.codigo_grupo, g.numero)
+              );
+              const gVotes = votosEtapa2.filter((v) =>
+                matchesGroupScope(v, g.codigo_grupo, g.numero)
+              );
+              const { voteCounts, studentVotes, winner, isTie } =
+                resolveEtapa2GroupState(gProps, gVotes);
+
+              return (
+                <div
+                  key={`prop-grp-${g.key}`}
+                  className="rounded-2xl border border-slate-200 bg-white p-5 space-y-4"
+                >
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between border-b border-slate-100 pb-3">
+                    <div className="flex items-center gap-3">
+                      <span
+                        style={{ backgroundColor: theme.hex }}
+                        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl font-display text-sm font-extrabold text-white"
+                      >
+                        G{g.numero}
+                      </span>
+                      <div>
+                        <h3 className="font-display text-base font-extrabold text-slate-900">
+                          {g.nombre}
+                        </h3>
+                        <p className="text-xs text-slate-500 tabular-nums">
+                          {g.codigo_grupo || `Grupo ${g.numero}`} · {gProps.length} propuestas ·{' '}
+                          {studentVotes.length}/{MAX_STUDENTS_PER_GROUP} votos
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      {winner ? (
+                        <span
+                          style={{ backgroundColor: theme.hex }}
+                          className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-extrabold text-white"
+                        >
+                          <Award className="h-3.5 w-3.5" />
+                          PROPUESTA GANADORA: {winner.titulo}
+                        </span>
+                      ) : isTie ? (
+                        <span className="rounded-lg bg-amber-100 px-3 py-1.5 text-xs font-bold text-amber-900">
+                          Empate — el profesor puede decidir
+                        </span>
+                      ) : (
+                        <span className="text-xs font-semibold text-slate-500">
+                          Sin ganadora todavía
+                        </span>
+                      )}
+
+                      {gVotes.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            setPropActionErr('');
+                            setPropActionMsg('');
+                            try {
+                              await resetVotosGrupoEtapa2({
+                                grupoNumero: g.numero,
+                                codigoGrupo: g.codigo_grupo,
+                              });
+                              await onRefresh();
+                              setPropActionMsg(
+                                `Votación reiniciada para ${g.codigo_grupo || g.nombre}.`
+                              );
+                            } catch (err: unknown) {
+                              setPropActionErr(
+                                err instanceof Error
+                                  ? err.message
+                                  : 'Error al reiniciar votación.'
+                              );
+                            }
+                          }}
+                          className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                        >
+                          <RefreshCw className="h-3 w-3" />
+                          Reiniciar votos
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {gProps.length === 0 ? (
+                    <p className="text-xs text-slate-500">
+                      Este grupo aún no tiene propuestas individuales subidas en Etapa 2.
+                    </p>
+                  ) : (
+                    <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                      {gProps.map((prop) => {
+                        const isWin = winner && String(winner.id) === String(prop.id);
+                        const votes = voteCounts[String(prop.id)] ?? 0;
+                        const btnKey = `${g.key}-${prop.id}`;
+                        return (
+                          <div
+                            key={prop.id}
+                            style={
+                              isWin
+                                ? { borderColor: theme.hex, backgroundColor: theme.softBg }
+                                : undefined
+                            }
+                            className="flex flex-col justify-between rounded-xl border border-slate-200 bg-slate-50/60 p-4 space-y-3"
+                          >
+                            <div className="space-y-1.5">
+                              <div className="flex items-center justify-between gap-2 text-xs">
+                                <span className="font-bold text-slate-900">
+                                  {prop.nombre_alumno}
+                                </span>
+                                <span className="font-mono font-bold tabular-nums text-slate-700">
+                                  {votes} {votes === 1 ? 'voto' : 'votos'} ·{' '}
+                                  {formatCOP(prop.costo)}
+                                </span>
+                              </div>
+                              <h4 className="font-display text-sm font-extrabold text-slate-900">
+                                {prop.titulo}
+                              </h4>
+                              <p className="text-xs text-slate-700 leading-relaxed">
+                                {prop.descripcion}
+                              </p>
+                              <div className="text-xs text-slate-600">
+                                <strong>Materiales:</strong> {prop.materiales}
+                              </div>
+                              <div className="text-[11px] text-slate-600">
+                                <strong>Técnica:</strong> {prop.viabilidad_tecnica} ·{' '}
+                                <strong>Económica:</strong> {prop.viabilidad_economica}
+                              </div>
+                            </div>
+
+                            <div className="pt-2 border-t border-slate-200">
+                              {isWin ? (
+                                <div
+                                  style={{ color: theme.textAccent }}
+                                  className="inline-flex items-center gap-1.5 text-xs font-extrabold"
+                                >
+                                  <CheckCircle2 className="h-4 w-4" />
+                                  <span>Propuesta activa del grupo</span>
+                                </div>
+                              ) : (
+                                <button
+                                  type="button"
+                                  disabled={busyWinnerKey === btnKey}
+                                  onClick={async () => {
+                                    setBusyWinnerKey(btnKey);
+                                    setPropActionErr('');
+                                    setPropActionMsg('');
+                                    try {
+                                      await setPropuestaGanadoraToSupabase({
+                                        grupoId: g.id,
+                                        grupoNumero: g.numero,
+                                        codigoGrupo: g.codigo_grupo,
+                                        propuestaId: prop.id,
+                                        propuestaTitulo: prop.titulo,
+                                      });
+                                      await onRefresh();
+                                      setPropActionMsg(
+                                        `"${prop.titulo}" marcada como ganadora de ${g.codigo_grupo || g.nombre}.`
+                                      );
+                                    } catch (err: unknown) {
+                                      setPropActionErr(
+                                        err instanceof Error
+                                          ? err.message
+                                          : 'No se pudo asignar la ganadora.'
+                                      );
+                                    } finally {
+                                      setBusyWinnerKey(null);
+                                    }
+                                  }}
+                                  className="inline-flex min-h-[38px] w-full items-center justify-center gap-1.5 rounded-lg bg-slate-900 px-3 text-xs font-bold text-white hover:bg-slate-800 disabled:opacity-55"
+                                >
+                                  <Award className="h-3.5 w-3.5" />
+                                  <span>
+                                    {busyWinnerKey === btnKey
+                                      ? 'Guardando...'
+                                      : 'Declarar ganadora'}
+                                  </span>
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
         </div>
       )}
 

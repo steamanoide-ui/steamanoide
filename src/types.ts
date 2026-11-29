@@ -89,12 +89,38 @@ export interface EvaluacionRecord {
   updated_at?: string;
 }
 
+export interface PropuestaRecord {
+  id: string | number;
+  grupo: string;
+  nombre_alumno: string;
+  codigo_grupo: string;
+  titulo: string;
+  descripcion: string;
+  materiales: string;
+  costo: string;
+  viabilidad_tecnica: string;
+  viabilidad_economica: string;
+  foto_url?: string;
+  propuesta_activa?: boolean;
+  fecha?: string;
+}
+
+export interface VotoEtapa2Record {
+  id?: string | number;
+  grupo: string;
+  codigo_grupo?: string;
+  quien_vota: string;
+  propuesta_elegida: string;
+  created_at?: string;
+}
+
 export interface SupabaseStatus {
   connected: boolean;
   permissionDenied: boolean;
   needsMigration?: boolean;
   errorMessage?: string;
   missingTables: string[];
+  etapa2MissingTables?: string[];
 }
 
 export interface GroupTheme {

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
+  Award,
   Camera,
   Check,
   CheckCircle2,
@@ -8,6 +9,7 @@ import {
   Edit3,
   Image as ImageIcon,
   KeyRound,
+  Lock,
   MessageSquare,
   Save,
   Send,
@@ -18,6 +20,8 @@ import {
 import { GROUP_THEMES, STAGES, getGroupTheme } from '../constants/steamConfig';
 import {
   compressAndUploadPhoto,
+  matchesGroupScope,
+  resolveEtapa2GroupState,
   saveEtapaToSupabase,
   updateGrupoProyecto,
 } from '../lib/supabaseService';
@@ -27,8 +31,11 @@ import type {
   EtapaComentario,
   EtapaRecord,
   GrupoRecord,
+  PropuestaRecord,
   SessionUser,
+  VotoEtapa2Record,
 } from '../types';
+import { Etapa2Workspace, formatCOP } from './Etapa2Workspace';
 import { SocraticChatPanel } from './SocraticChatPanel';
 
 interface GroupWorkspaceViewProps {
@@ -39,6 +46,9 @@ interface GroupWorkspaceViewProps {
   grupos: GrupoRecord[];
   alumnos: AlumnoRecord[];
   etapas: EtapaRecord[];
+  propuestas: PropuestaRecord[];
+  votosEtapa2: VotoEtapa2Record[];
+  etapa2MissingTables?: string[];
   onSelectGroup: (selection: {
     grupoId?: string | number;
     grupoNumero: number;
@@ -58,6 +68,9 @@ export function GroupWorkspaceView({
   grupos,
   alumnos,
   etapas,
+  propuestas,
+  votosEtapa2,
+  etapa2MissingTables = [],
   onSelectGroup,
   onBackToGroups,
   onDataUpdated,
@@ -98,6 +111,18 @@ export function GroupWorkspaceView({
 
   const [activeStageNum, setActiveStageNum] = useState<number>(1);
   const activeStage = STAGES.find((s) => s.numero === activeStageNum) ?? STAGES[0];
+
+  const groupPropuestas = propuestas.filter((p) =>
+    matchesGroupScope(p, activeCode, grupoNumero)
+  );
+  const groupVotos = votosEtapa2.filter((v) =>
+    matchesGroupScope(v, activeCode, grupoNumero)
+  );
+  const { winner: winningProposal } = resolveEtapa2GroupState(
+    groupPropuestas,
+    groupVotos
+  );
+  const isStage3Locked = !winningProposal;
 
   // For teachers inspecting Etapa 1 inside workspace, allow picking which student's row to view
   const stage1Rows = groupEtapas.filter((e) => e.etapa_numero === 1);
@@ -170,9 +195,13 @@ export function GroupWorkspaceView({
     }
   }, [initialFocusChat]);
 
-  const completedStagesCount = new Set(
+  const completedStagesSet = new Set(
     groupEtapas.filter((e) => e.completada).map((e) => e.etapa_numero)
-  ).size;
+  );
+  if (winningProposal) {
+    completedStagesSet.add(2);
+  }
+  const completedStagesCount = completedStagesSet.size;
 
   // Aggregate comments for Stage 1 across the group so teammates & teacher see who worked
   const visibleComments: EtapaComentario[] = (() => {
@@ -506,6 +535,7 @@ export function GroupWorkspaceView({
           {STAGES.map((st) => {
             const stRecords = groupEtapas.filter((e) => e.etapa_numero === st.numero);
             const isActive = st.numero === activeStageNum;
+            const isLocked = st.numero === 3 && isStage3Locked;
             const isDone =
               st.numero === 1 && session.role === 'student'
                 ? Boolean(
@@ -516,6 +546,8 @@ export function GroupWorkspaceView({
                           .toLowerCase() === session.nombre.trim().toLowerCase()
                     )?.completada
                   )
+                : st.numero === 2
+                ? Boolean(winningProposal) || stRecords.some((e) => e.completada)
                 : stRecords.some((e) => e.completada);
 
             return (
@@ -526,7 +558,7 @@ export function GroupWorkspaceView({
                 style={{
                   backgroundColor: isActive ? theme.hex : '#FFFFFF',
                   borderColor: isActive ? theme.hex : isDone ? theme.softBorder : '#E2E8F0',
-                  color: isActive ? '#FFFFFF' : '#0F172A',
+                  color: isActive ? '#FFFFFF' : isLocked ? '#64748B' : '#0F172A',
                 }}
                 className="flex min-h-[46px] shrink-0 items-center gap-2 rounded-xl border px-3.5 py-2 text-sm font-semibold transition-all whitespace-nowrap"
               >
@@ -541,7 +573,13 @@ export function GroupWorkspaceView({
                   }}
                   className="flex h-6 w-6 items-center justify-center rounded-md font-mono text-xs font-bold tabular-nums"
                 >
-                  {isDone && !isActive ? <Check className="h-3.5 w-3.5" /> : st.numero}
+                  {isLocked && !isActive ? (
+                    <Lock className="h-3.5 w-3.5" />
+                  ) : isDone && !isActive ? (
+                    <Check className="h-3.5 w-3.5" />
+                  ) : (
+                    st.numero
+                  )}
                 </span>
                 <span>{st.titulo}</span>
               </button>
@@ -632,8 +670,21 @@ export function GroupWorkspaceView({
               >
                 <Users className="h-4 w-4 shrink-0" style={{ color: theme.hex }} />
                 <span>
-                  Etapa compartida del grupo {activeCode ? `(${activeCode})` : ''}: todos ven y editan el mismo mapa.
+                  Muro del grupo {activeCode ? `(${activeCode})` : ''}: cada quien sube su propuesta individual y votan para elegir la ganadora.
                 </span>
+              </div>
+            ) : activeStageNum === 3 && winningProposal ? (
+              <div
+                style={{ backgroundColor: theme.softBg, borderColor: theme.softBorder }}
+                className="mt-3 rounded-xl border p-3.5 space-y-1"
+              >
+                <div className="flex items-center gap-2 text-xs font-bold text-slate-900">
+                  <Award className="h-4 w-4 shrink-0" style={{ color: theme.hex }} />
+                  <span>Propuesta ganadora activa: {winningProposal.titulo}</span>
+                </div>
+                <p className="text-xs text-slate-700">
+                  Autor: {winningProposal.nombre_alumno} · Costo: {formatCOP(winningProposal.costo)} · Materiales: {winningProposal.materiales}
+                </p>
               </div>
             ) : null}
 
@@ -665,171 +716,212 @@ export function GroupWorkspaceView({
             )}
           </div>
 
-          {/* Activities */}
-          <div className="border-t border-slate-100 pt-5">
-            <h3 className="mb-3 font-display text-sm font-bold text-slate-900">
-              Actividades de la etapa ({actividadesDone.length}/{activeStage.actividades.length})
-            </h3>
-            <div className="space-y-2">
-              {activeStage.actividades.map((act) => {
-                const checked = actividadesDone.includes(act.id);
-                return (
-                  <button
-                    key={act.id}
-                    type="button"
-                    onClick={() => toggleActivity(act.id)}
-                    style={{
-                      backgroundColor: checked ? theme.softBg : '#FFFFFF',
-                      borderColor: checked ? theme.softBorder : '#E2E8F0',
-                    }}
-                    className="flex w-full min-h-[48px] items-start gap-3 rounded-xl border px-3.5 py-3 text-left transition-colors"
-                  >
-                    <span
-                      style={{
-                        backgroundColor: checked ? theme.hex : '#FFFFFF',
-                        borderColor: checked ? theme.hex : '#CBD5E1',
-                      }}
-                      className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md border text-white"
-                    >
-                      {checked && <Check className="h-3.5 w-3.5" />}
-                    </span>
-                    <span
-                      className={`text-sm leading-snug ${
-                        checked ? 'font-medium text-slate-900' : 'text-slate-700'
-                      }`}
-                    >
-                      {act.label}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Writing Area */}
-          <div className="border-t border-slate-100 pt-5">
-            <div className="mb-2 flex items-center justify-between">
-              <label
-                htmlFor="stage-content"
-                className="font-display text-sm font-bold text-slate-900"
-              >
-                {activeStageNum === 1
-                  ? `Tu propuesta de problema (${targetOwnerName})`
-                  : 'Bitácora escrita del equipo'}
-              </label>
-              <span className="font-mono text-xs text-slate-400 tabular-nums">
-                {contenido.length} caracteres
-              </span>
-            </div>
-            <textarea
-              id="stage-content"
-              rows={5}
-              value={contenido}
-              onChange={(e) => setContenido(e.target.value)}
-              placeholder={activeStage.promptEscritura}
-              className="w-full rounded-xl border border-slate-300 bg-white p-3.5 text-sm sm:text-base text-slate-900 placeholder:text-slate-400 focus:border-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/10 leading-relaxed"
+          {activeStageNum === 2 ? (
+            <Etapa2Workspace
+              grupoId={activeGrupoId}
+              grupoNumero={grupoNumero}
+              activeCode={activeCode}
+              theme={theme}
+              session={session}
+              members={members}
+              stage1Rows={stage1Rows}
+              propuestas={propuestas}
+              votosEtapa2={votosEtapa2}
+              etapa2MissingTables={etapa2MissingTables}
+              onDataUpdated={onDataUpdated}
+              onGoToStage={(num) => setActiveStageNum(num)}
             />
-          </div>
-
-          {/* Photo Upload */}
-          <div className="border-t border-slate-100 pt-5">
-            <div className="mb-2.5 flex items-center justify-between">
-              <span className="font-display text-sm font-bold text-slate-900">
-                Evidencia en foto (boceto, mapa o prototipo)
-              </span>
-              {fotoUrl && (
+          ) : activeStageNum === 3 && isStage3Locked && session.role === 'student' ? (
+            <div className="border-t border-slate-100 pt-5">
+              <div className="rounded-2xl border-2 border-slate-200 bg-slate-50 p-6 text-center space-y-3">
+                <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-slate-200 text-slate-700">
+                  <Lock className="h-6 w-6" />
+                </div>
+                <h3 className="font-display text-lg font-extrabold text-slate-900">
+                  Etapa 3 bloqueada hasta que haya propuesta ganadora
+                </h3>
+                <p className="mx-auto max-w-md text-sm text-slate-600 leading-relaxed">
+                  Primero suban sus propuestas individuales en la Etapa 2 y elijan por votación (o decisión del profesor) la propuesta ganadora del grupo.
+                </p>
                 <button
                   type="button"
-                  onClick={() => setFotoUrl('')}
-                  className="inline-flex min-h-[36px] items-center gap-1 text-xs font-semibold text-red-600 hover:text-red-700"
+                  onClick={() => setActiveStageNum(2)}
+                  style={{ backgroundColor: theme.hex }}
+                  className="inline-flex min-h-[46px] items-center justify-center gap-2 rounded-xl px-5 text-sm font-bold text-white shadow-sm hover:opacity-95"
                 >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  Quitar foto
+                  Ir a Etapa 2 (Propuestas y Votación)
                 </button>
-              )}
+              </div>
             </div>
-
-            {fotoUrl ? (
-              <div className="overflow-hidden rounded-2xl border border-slate-200 bg-slate-50">
-                <img
-                  src={fotoUrl}
-                  alt={`Evidencia de ${activeStage.nombreCompleto}`}
-                  referrerPolicy="no-referrer"
-                  className="max-h-72 w-full object-contain bg-slate-100"
-                />
-              </div>
-            ) : (
-              <label className="flex min-h-[112px] cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed border-slate-300 bg-slate-50/70 p-4 text-center hover:border-slate-400 hover:bg-slate-50 transition-colors">
-                <div className="mb-2 flex items-center gap-2 text-slate-600">
-                  <Camera className="h-5 w-5" />
-                  <ImageIcon className="h-5 w-5" />
+          ) : (
+            <>
+              {/* Activities */}
+              <div className="border-t border-slate-100 pt-5">
+                <h3 className="mb-3 font-display text-sm font-bold text-slate-900">
+                  Actividades de la etapa ({actividadesDone.length}/{activeStage.actividades.length})
+                </h3>
+                <div className="space-y-2">
+                  {activeStage.actividades.map((act) => {
+                    const checked = actividadesDone.includes(act.id);
+                    return (
+                      <button
+                        key={act.id}
+                        type="button"
+                        onClick={() => toggleActivity(act.id)}
+                        style={{
+                          backgroundColor: checked ? theme.softBg : '#FFFFFF',
+                          borderColor: checked ? theme.softBorder : '#E2E8F0',
+                        }}
+                        className="flex w-full min-h-[48px] items-start gap-3 rounded-xl border px-3.5 py-3 text-left transition-colors"
+                      >
+                        <span
+                          style={{
+                            backgroundColor: checked ? theme.hex : '#FFFFFF',
+                            borderColor: checked ? theme.hex : '#CBD5E1',
+                          }}
+                          className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md border text-white"
+                        >
+                          {checked && <Check className="h-3.5 w-3.5" />}
+                        </span>
+                        <span
+                          className={`text-sm leading-snug ${
+                            checked ? 'font-medium text-slate-900' : 'text-slate-700'
+                          }`}
+                        >
+                          {act.label}
+                        </span>
+                      </button>
+                    );
+                  })}
                 </div>
-                <span className="text-sm font-semibold text-slate-800">
-                  {uploadingPhoto
-                    ? 'Procesando imagen...'
-                    : 'Toca para tomar foto o subir desde tu galería'}
-                </span>
-                <span className="mt-0.5 text-xs text-slate-500">
-                  Se comprime automáticamente para celular
-                </span>
-                <input
-                  type="file"
-                  accept="image/*"
-                  capture="environment"
-                  onChange={handlePhotoChange}
-                  disabled={uploadingPhoto}
-                  className="sr-only"
+              </div>
+
+              {/* Writing Area */}
+              <div className="border-t border-slate-100 pt-5">
+                <div className="mb-2 flex items-center justify-between">
+                  <label
+                    htmlFor="stage-content"
+                    className="font-display text-sm font-bold text-slate-900"
+                  >
+                    {activeStageNum === 1
+                      ? `Tu propuesta de problema (${targetOwnerName})`
+                      : 'Bitácora escrita del equipo'}
+                  </label>
+                  <span className="font-mono text-xs text-slate-400 tabular-nums">
+                    {contenido.length} caracteres
+                  </span>
+                </div>
+                <textarea
+                  id="stage-content"
+                  rows={5}
+                  value={contenido}
+                  onChange={(e) => setContenido(e.target.value)}
+                  placeholder={activeStage.promptEscritura}
+                  className="w-full rounded-xl border border-slate-300 bg-white p-3.5 text-sm sm:text-base text-slate-900 placeholder:text-slate-400 focus:border-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/10 leading-relaxed"
                 />
-              </label>
-            )}
-          </div>
-
-          {/* Completion toggle + Save to Supabase */}
-          <div className="border-t border-slate-100 pt-5 space-y-4">
-            <button
-              type="button"
-              onClick={() => setCompletada((prev) => !prev)}
-              className="flex w-full min-h-[48px] items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-left transition-colors hover:bg-slate-100"
-            >
-              <div className="flex items-center gap-2.5">
-                <CheckCircle2
-                  className="h-5 w-5"
-                  style={{ color: completada ? theme.hex : '#94A3B8' }}
-                />
-                <span className="text-sm font-semibold text-slate-900">
-                  {completada
-                    ? 'Etapa marcada como completada'
-                    : 'Marcar esta etapa como completada'}
-                </span>
               </div>
-              <span className="text-xs font-semibold text-slate-500">
-                {completada ? 'Lista' : 'En progreso'}
-              </span>
-            </button>
 
-            {saveError && (
-              <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-800">
-                {saveError}
+              {/* Photo Upload */}
+              <div className="border-t border-slate-100 pt-5">
+                <div className="mb-2.5 flex items-center justify-between">
+                  <span className="font-display text-sm font-bold text-slate-900">
+                    Evidencia en foto (boceto, mapa o prototipo)
+                  </span>
+                  {fotoUrl && (
+                    <button
+                      type="button"
+                      onClick={() => setFotoUrl('')}
+                      className="inline-flex min-h-[36px] items-center gap-1 text-xs font-semibold text-red-600 hover:text-red-700"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      Quitar foto
+                    </button>
+                  )}
+                </div>
+
+                {fotoUrl ? (
+                  <div className="overflow-hidden rounded-2xl border border-slate-200 bg-slate-50">
+                    <img
+                      src={fotoUrl}
+                      alt={`Evidencia de ${activeStage.nombreCompleto}`}
+                      referrerPolicy="no-referrer"
+                      className="max-h-72 w-full object-contain bg-slate-100"
+                    />
+                  </div>
+                ) : (
+                  <label className="flex min-h-[112px] cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed border-slate-300 bg-slate-50/70 p-4 text-center hover:border-slate-400 hover:bg-slate-50 transition-colors">
+                    <div className="mb-2 flex items-center gap-2 text-slate-600">
+                      <Camera className="h-5 w-5" />
+                      <ImageIcon className="h-5 w-5" />
+                    </div>
+                    <span className="text-sm font-semibold text-slate-800">
+                      {uploadingPhoto
+                        ? 'Procesando imagen...'
+                        : 'Toca para tomar foto o subir desde tu galería'}
+                    </span>
+                    <span className="mt-0.5 text-xs text-slate-500">
+                      Se comprime automáticamente para celular
+                    </span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      capture="environment"
+                      onChange={handlePhotoChange}
+                      disabled={uploadingPhoto}
+                      className="sr-only"
+                    />
+                  </label>
+                )}
               </div>
-            )}
 
-            {saveMessage && (
-              <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-800">
-                {saveMessage}
+              {/* Completion toggle + Save to Supabase */}
+              <div className="border-t border-slate-100 pt-5 space-y-4">
+                <button
+                  type="button"
+                  onClick={() => setCompletada((prev) => !prev)}
+                  className="flex w-full min-h-[48px] items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-left transition-colors hover:bg-slate-100"
+                >
+                  <div className="flex items-center gap-2.5">
+                    <CheckCircle2
+                      className="h-5 w-5"
+                      style={{ color: completada ? theme.hex : '#94A3B8' }}
+                    />
+                    <span className="text-sm font-semibold text-slate-900">
+                      {completada
+                        ? 'Etapa marcada como completada'
+                        : 'Marcar esta etapa como completada'}
+                    </span>
+                  </div>
+                  <span className="text-xs font-semibold text-slate-500">
+                    {completada ? 'Lista' : 'En progreso'}
+                  </span>
+                </button>
+
+                {saveError && (
+                  <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-800">
+                    {saveError}
+                  </div>
+                )}
+
+                {saveMessage && (
+                  <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-800">
+                    {saveMessage}
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => void handleSaveStage()}
+                  disabled={savingStage || uploadingPhoto}
+                  style={{ backgroundColor: theme.hex }}
+                  className="flex w-full min-h-[52px] items-center justify-center gap-2 rounded-xl px-5 py-3 text-base font-bold text-white shadow-sm hover:opacity-95 active:scale-[0.99] disabled:opacity-55 transition-all"
+                >
+                  <Save className="h-5 w-5" />
+                  <span>{savingStage ? 'Guardando en Supabase...' : 'Guardar en Supabase'}</span>
+                </button>
               </div>
-            )}
-
-            <button
-              type="button"
-              onClick={() => void handleSaveStage()}
-              disabled={savingStage || uploadingPhoto}
-              style={{ backgroundColor: theme.hex }}
-              className="flex w-full min-h-[52px] items-center justify-center gap-2 rounded-xl px-5 py-3 text-base font-bold text-white shadow-sm hover:opacity-95 active:scale-[0.99] disabled:opacity-55 transition-all"
-            >
-              <Save className="h-5 w-5" />
-              <span>{savingStage ? 'Guardando en Supabase...' : 'Guardar en Supabase'}</span>
-            </button>
-          </div>
+            </>
+          )}
 
           {/* Comments Section for Etapa 1 and Etapa 2 */}
           {(activeStageNum === 1 || activeStageNum === 2) && (

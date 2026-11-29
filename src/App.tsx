@@ -37,11 +37,14 @@ export default function App() {
       connected: true,
       permissionDenied: false,
       missingTables: [],
+      etapa2MissingTables: [],
     },
     grupos: [],
     alumnos: [],
     etapas: [],
     evaluaciones: [],
+    propuestas: [],
+    votosEtapa2: [],
   });
   const [loadingData, setLoadingData] = useState<boolean>(true);
 
@@ -341,6 +344,9 @@ export default function App() {
             grupos={workspace.grupos}
             alumnos={workspace.alumnos}
             etapas={workspace.etapas}
+            propuestas={workspace.propuestas}
+            votosEtapa2={workspace.votosEtapa2}
+            etapa2MissingTables={workspace.status.etapa2MissingTables}
             onSelectGroup={(sel) => {
               setSelectedGroupId(sel.grupoId);
               setSelectedGroupNumero(sel.grupoNumero);
@@ -361,6 +367,8 @@ export default function App() {
             alumnos={workspace.alumnos}
             etapas={workspace.etapas}
             evaluaciones={workspace.evaluaciones}
+            propuestas={workspace.propuestas}
+            votosEtapa2={workspace.votosEtapa2}
             onRefresh={loadWorkspace}
             onOpenGroupWorkspace={(sel) => {
               setSelectedGroupId(sel.grupoId);
