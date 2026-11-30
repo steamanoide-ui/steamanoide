@@ -748,6 +748,7 @@ export function GroupWorkspaceView({
               rolesEtapa3={rolesEtapa3}
               etapa3MissingTables={etapa3MissingTables}
               onDataUpdated={onDataUpdated}
+              onGoToStage={(num) => setActiveStageNum(num)}
             />
           ) : (
             <>

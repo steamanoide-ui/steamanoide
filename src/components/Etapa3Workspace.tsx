@@ -23,10 +23,10 @@ import {
 import { supabase } from '../lib/supabaseClient';
 import {
   castVotoEtapa3ToSupabase,
+  fetchActivePropuestaEtapa3FromSupabase,
   fetchEtapa3StateFromSupabase,
   matchesGroupScope,
   resetVotosEtapa3ToSupabase,
-  resolveEtapa2GroupState,
   resolveEtapa3VotingState,
   saveHipotesisEtapa3ToSupabase,
   saveRolEtapa3ToSupabase,
@@ -57,6 +57,7 @@ interface Etapa3WorkspaceProps {
   rolesEtapa3: RolEtapa3Record[];
   etapa3MissingTables?: string[];
   onDataUpdated: () => Promise<void>;
+  onGoToStage?: (stageNum: number) => void;
 }
 
 export function Etapa3Workspace({
@@ -66,29 +67,29 @@ export function Etapa3Workspace({
   theme,
   session,
   stage1Rows,
-  stage2Record,
   stage3Record,
   propuestas,
-  votosEtapa2,
   rolesEtapa3,
   etapa3MissingTables = [],
   onDataUpdated,
+  onGoToStage,
 }: Etapa3WorkspaceProps) {
   const groupRoles = rolesEtapa3.filter((r) =>
     matchesGroupScope(r, activeCode, grupoNumero)
   );
 
-  // Determine Etapa 2 Question from winning proposal, stage 2 notes, or Etapa 1 problem
-  const groupPropuestas = propuestas.filter((p) =>
-    matchesGroupScope(p, activeCode, grupoNumero)
+  // Strictly read propuesta_activa = true from public.propuestas for [grupo actual]
+  const cachedActivePropuesta =
+    propuestas.find(
+      (p) =>
+        matchesGroupScope(p, activeCode, grupoNumero) &&
+        p.propuesta_activa === true
+    ) ?? null;
+
+  const [activePropuesta, setActivePropuesta] = useState<PropuestaRecord | null>(
+    cachedActivePropuesta
   );
-  const groupVotos2 = votosEtapa2.filter((v) =>
-    matchesGroupScope(v, activeCode, grupoNumero)
-  );
-  const { winner: etapa2Winner } = resolveEtapa2GroupState(
-    groupPropuestas,
-    groupVotos2
-  );
+  const [loadingActivePropuesta, setLoadingActivePropuesta] = useState(true);
 
   const stage1Summary = stage1Rows
     .map((e) => e.contenido?.trim())
@@ -96,19 +97,12 @@ export function Etapa3Workspace({
     .slice(0, 2)
     .join(' | ');
 
-  const derivedPreguntaEtapa2 =
-    etapa2Winner
-      ? `${etapa2Winner.titulo}${
-          etapa2Winner.descripcion ? ` — ${etapa2Winner.descripcion}` : ''
-        }`
-      : stage2Record?.contenido?.trim() ||
-        (groupPropuestas[0]
-          ? `${groupPropuestas[0].titulo}${
-              groupPropuestas[0].descripcion ? ` — ${groupPropuestas[0].descripcion}` : ''
-            }`
-          : '') ||
-        stage1Summary ||
-        '';
+  const effectiveWinner = activePropuesta;
+  const derivedPreguntaEtapa2 = effectiveWinner
+    ? `${effectiveWinner.titulo}${
+        effectiveWinner.descripcion ? ` — ${effectiveWinner.descripcion}` : ''
+      }`
+    : '';
 
   const [studentNameInput, setStudentNameInput] = useState(session.nombre);
   const activeStudentName = studentNameInput.trim() || session.nombre.trim();
@@ -157,15 +151,49 @@ export function Etapa3Workspace({
   const [showSql, setShowSql] = useState(false);
   const [copiedSql, setCopiedSql] = useState(false);
 
+  const loadActiveWinner = async () => {
+    setLoadingActivePropuesta(true);
+    try {
+      const winner = await fetchActivePropuestaEtapa3FromSupabase({
+        grupoNumero,
+        codigoGrupo: activeCode,
+      });
+      setActivePropuesta(winner);
+      if (winner) {
+        const winnerPregunta = `${winner.titulo}${
+          winner.descripcion ? ` — ${winner.descripcion}` : ''
+        }`;
+        setPreguntaEditable((prev) => prev.trim() || winnerPregunta);
+      } else {
+        setPreguntaEditable('');
+      }
+    } catch {
+      setActivePropuesta(cachedActivePropuesta);
+    } finally {
+      setLoadingActivePropuesta(false);
+    }
+  };
+
   const loadEtapa3State = async () => {
-    const loaded = await fetchEtapa3StateFromSupabase({
-      grupoId,
-      grupoNumero,
-      codigoGrupo: activeCode,
-      rolesRows: groupRoles,
-    });
+    const [loaded, winner] = await Promise.all([
+      fetchEtapa3StateFromSupabase({
+        grupoId,
+        grupoNumero,
+        codigoGrupo: activeCode,
+        rolesRows: groupRoles,
+      }),
+      fetchActivePropuestaEtapa3FromSupabase({
+        grupoNumero,
+        codigoGrupo: activeCode,
+      }).catch(() => cachedActivePropuesta),
+    ]);
+    setActivePropuesta(winner);
+    setLoadingActivePropuesta(false);
     setEtapa3State(loaded);
-    setPreguntaEditable(loaded.preguntaEtapa2 || derivedPreguntaEtapa2);
+    const winnerText = winner
+      ? `${winner.titulo}${winner.descripcion ? ` — ${winner.descripcion}` : ''}`
+      : '';
+    setPreguntaEditable(winnerText);
     setDraftsByRol({
       LÍDER: loaded.hipotesisPorRol['LÍDER']?.hipotesis || '',
       ADMINISTRADOR: loaded.hipotesisPorRol['ADMINISTRADOR']?.hipotesis || '',
@@ -181,9 +209,10 @@ export function Etapa3Workspace({
     grupoNumero,
     stage3Record?.updated_at,
     rolesEtapa3.length,
+    propuestas.length,
   ]);
 
-  // Realtime sync for roles_etapa3 and etapas across group devices
+  // Realtime sync for roles_etapa3, etapas, and propuestas across group devices
   useEffect(() => {
     const channel = supabase
       .channel(`etapa3-sync-${activeCode || grupoNumero}`)
@@ -198,6 +227,14 @@ export function Etapa3Workspace({
         'postgres_changes',
         { event: '*', schema: 'public', table: 'etapas' },
         () => {
+          void onDataUpdated();
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'propuestas' },
+        () => {
+          void loadActiveWinner();
           void onDataUpdated();
         }
       )
@@ -240,8 +277,9 @@ export function Etapa3Workspace({
     return null;
   };
 
-  const effectivePreguntaEtapa2 =
-    preguntaEditable.trim() || etapa3State.preguntaEtapa2 || derivedPreguntaEtapa2;
+  const effectivePreguntaEtapa2 = effectiveWinner
+    ? preguntaEditable.trim() || derivedPreguntaEtapa2
+    : '';
 
   const handleSelectRole = async (rol: Etapa3RolName) => {
     setRoleErr('');
@@ -366,15 +404,32 @@ export function Etapa3Workspace({
   };
 
   const handleAskAsesor = async (rol: Etapa3RolName) => {
+    if (!effectiveWinner) {
+      setAsesorErrByRol((prev) => ({
+        ...prev,
+        [rol]: 'Todavía no hay ganadora, vuelve a Etapa 2 y vota',
+      }));
+      return;
+    }
+
     setAsesorLoadingRol(rol);
     setAsesorErrByRol((prev) => ({ ...prev, [rol]: '' }));
     const owner = getRoleOwner(rol);
+    const winningProposalContext = `PROPUESTA GANADORA: ${effectiveWinner.titulo}${
+      effectiveWinner.descripcion ? ` — ${effectiveWinner.descripcion}` : ''
+    }${
+      preguntaEditable.trim() &&
+      preguntaEditable.trim() !== derivedPreguntaEtapa2
+        ? ` | Enfoque del grupo: ${preguntaEditable.trim()}`
+        : ''
+    }`;
+
     try {
       const res = await fetch('/api/mentor-chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          message: `Ayúdame como Asesor a preparar mi hipótesis del rol ${rol} en formato "Si... entonces... porque..." usando la Pregunta de la Etapa 2.`,
+          message: `Ayúdame como Asesor a preparar mi hipótesis del rol ${rol} en formato "Si... entonces... porque..." usando la propuesta ganadora "${effectiveWinner.titulo}".`,
           etapaNumero: 3,
           etapaTitulo: 'Hipótesis',
           grupoNumero,
@@ -383,7 +438,7 @@ export function Etapa3Workspace({
           asesorEtapa3: {
             rol,
             estudiante: owner?.estudiante || activeStudentName,
-            preguntaEtapa2: effectivePreguntaEtapa2,
+            preguntaEtapa2: winningProposalContext,
             problemaEtapa1: stage1Summary,
             borradorHipotesis: draftsByRol[rol] || '',
           },
@@ -796,29 +851,71 @@ export function Etapa3Workspace({
               )}
             </div>
 
-            {/* Pregunta de la Etapa 2 at the top */}
-            <div
-              style={{ backgroundColor: theme.softBg, borderColor: theme.softBorder }}
-              className="rounded-xl border p-4 space-y-2"
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="font-display text-xs font-extrabold uppercase tracking-wide text-slate-800">
-                  Pregunta de la Etapa 2
-                </span>
-                {etapa2Winner && (
+            {/* Propuesta Ganadora de Etapa 2 (propuesta_activa = true) */}
+            {effectiveWinner ? (
+              <div
+                style={{ backgroundColor: theme.softBg, borderColor: theme.hex }}
+                className="rounded-xl border-2 p-4 space-y-2.5"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Award className="h-5 w-5 shrink-0" style={{ color: theme.hex }} />
+                    <span className="font-display text-sm sm:text-base font-extrabold text-slate-900">
+                      PROPUESTA GANADORA: {effectiveWinner.titulo}
+                    </span>
+                  </div>
                   <span className="text-xs font-semibold text-slate-600">
-                    Ganadora Etapa 2 · {etapa2Winner.nombre_alumno}
+                    Autor: {effectiveWinner.nombre_alumno}
                   </span>
+                </div>
+                {effectiveWinner.descripcion && (
+                  <p className="text-xs sm:text-sm text-slate-700 leading-relaxed">
+                    {effectiveWinner.descripcion}
+                  </p>
+                )}
+                <div className="pt-1">
+                  <label
+                    htmlFor="etapa3-pregunta-editable"
+                    className="mb-1 block text-xs font-bold uppercase tracking-wide text-slate-700"
+                  >
+                    Pregunta / Enfoque para el Asesor
+                  </label>
+                  <textarea
+                    id="etapa3-pregunta-editable"
+                    rows={2}
+                    value={preguntaEditable}
+                    onChange={(e) => setPreguntaEditable(e.target.value)}
+                    placeholder="Propuesta ganadora de la Etapa 2..."
+                    className="w-full rounded-xl border border-slate-200 bg-white p-2.5 text-sm font-medium text-slate-900 focus:border-slate-900 focus:outline-none"
+                  />
+                </div>
+              </div>
+            ) : (
+              <div className="rounded-xl border-2 border-amber-300 bg-amber-50 p-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div className="flex items-start gap-2.5">
+                  <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-700" />
+                  <div>
+                    <p className="font-display text-sm font-extrabold text-amber-950">
+                      {loadingActivePropuesta
+                        ? 'Buscando propuesta ganadora del grupo...'
+                        : 'Todavía no hay ganadora, vuelve a Etapa 2 y vota'}
+                    </p>
+                    <p className="mt-0.5 text-xs text-amber-900">
+                      El Asesor necesita la propuesta ganadora activa de la Etapa 2 para guiar las hipótesis.
+                    </p>
+                  </div>
+                </div>
+                {onGoToStage && !loadingActivePropuesta && (
+                  <button
+                    type="button"
+                    onClick={() => onGoToStage(2)}
+                    className="inline-flex min-h-[40px] shrink-0 items-center justify-center rounded-xl bg-slate-900 px-3.5 text-xs font-bold text-white hover:bg-slate-800"
+                  >
+                    Volver a Etapa 2
+                  </button>
                 )}
               </div>
-              <textarea
-                rows={2}
-                value={preguntaEditable}
-                onChange={(e) => setPreguntaEditable(e.target.value)}
-                placeholder="Aquí aparece la pregunta o propuesta de la Etapa 2 (puedes precisarla si es necesario)..."
-                className="w-full rounded-xl border border-slate-200 bg-white p-2.5 text-sm font-medium text-slate-900 focus:border-slate-900 focus:outline-none"
-              />
-            </div>
+            )}
 
             {myRoleRecord?.es_supernumerario && myRoleRecord.rol_extra && (
               <div className="rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-xs font-medium text-sky-950">

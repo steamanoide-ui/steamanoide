@@ -1180,8 +1180,6 @@ export async function compressAndUploadPhoto(
   return dataUrl;
 }
 
-export const TEACHER_WINNER_MARKER = '__PROFE_GANADORA__';
-
 export function matchesGroupScope(
   item: { codigo_grupo?: string; grupo?: string },
   codigoGrupo: string,
@@ -1198,25 +1196,17 @@ export function matchesGroupScope(
   return !itemCode && itemGrupo === legacyLabel;
 }
 
-export function resolveEtapa2GroupState(
+function computeVoteResolution(
   groupPropuestas: PropuestaRecord[],
-  groupVotos: VotoEtapa2Record[]
+  studentVotes: VotoEtapa2Record[]
 ): {
   voteCounts: Record<string, number>;
-  studentVotes: VotoEtapa2Record[];
-  winner: PropuestaRecord | null;
+  voteWinner: PropuestaRecord | null;
   isTie: boolean;
   tiedProposals: PropuestaRecord[];
   needsConsensus: boolean;
   consensusCandidate: PropuestaRecord | null;
 } {
-  const studentVotes = groupVotos.filter(
-    (v) => v.quien_vota.trim().toUpperCase() !== TEACHER_WINNER_MARKER
-  );
-  const teacherMarker = groupVotos.find(
-    (v) => v.quien_vota.trim().toUpperCase() === TEACHER_WINNER_MARKER
-  );
-
   const voteCounts: Record<string, number> = {};
   for (const p of groupPropuestas) {
     voteCounts[String(p.id)] = 0;
@@ -1232,30 +1222,6 @@ export function resolveEtapa2GroupState(
       const key = String(matched.id);
       voteCounts[key] = (voteCounts[key] ?? 0) + 1;
     }
-  }
-
-  const explicitlyActive =
-    groupPropuestas.find((p) => p.propuesta_activa) ??
-    (teacherMarker
-      ? groupPropuestas.find(
-          (p) =>
-            String(p.id) === teacherMarker.propuesta_elegida ||
-            p.titulo.trim().toLowerCase() ===
-              teacherMarker.propuesta_elegida.trim().toLowerCase()
-        )
-      : undefined) ??
-    null;
-
-  if (explicitlyActive) {
-    return {
-      voteCounts,
-      studentVotes,
-      winner: explicitlyActive,
-      isTie: false,
-      tiedProposals: [],
-      needsConsensus: false,
-      consensusCandidate: null,
-    };
   }
 
   if (studentVotes.length >= MAX_STUDENTS_PER_GROUP && groupPropuestas.length > 0) {
@@ -1274,8 +1240,7 @@ export function resolveEtapa2GroupState(
         if (allVotedSame) {
           return {
             voteCounts,
-            studentVotes,
-            winner: null,
+            voteWinner: null,
             isTie: false,
             tiedProposals: [],
             needsConsensus: true,
@@ -1284,8 +1249,7 @@ export function resolveEtapa2GroupState(
         }
         return {
           voteCounts,
-          studentVotes,
-          winner: leaders[0],
+          voteWinner: leaders[0],
           isTie: false,
           tiedProposals: [],
           needsConsensus: false,
@@ -1295,8 +1259,7 @@ export function resolveEtapa2GroupState(
       if (leaders.length > 1) {
         return {
           voteCounts,
-          studentVotes,
-          winner: null,
+          voteWinner: null,
           isTie: true,
           tiedProposals: leaders,
           needsConsensus: false,
@@ -1308,12 +1271,54 @@ export function resolveEtapa2GroupState(
 
   return {
     voteCounts,
-    studentVotes,
-    winner: null,
+    voteWinner: null,
     isTie: false,
     tiedProposals: [],
     needsConsensus: false,
     consensusCandidate: null,
+  };
+}
+
+export function resolveEtapa2GroupState(
+  groupPropuestas: PropuestaRecord[],
+  groupVotos: VotoEtapa2Record[]
+): {
+  voteCounts: Record<string, number>;
+  studentVotes: VotoEtapa2Record[];
+  winner: PropuestaRecord | null;
+  isTie: boolean;
+  tiedProposals: PropuestaRecord[];
+  needsConsensus: boolean;
+  consensusCandidate: PropuestaRecord | null;
+} {
+  const studentVotes = groupVotos.filter(
+    (v) => v.quien_vota.trim().toUpperCase() !== '__PROFE_GANADORA__'
+  );
+
+  const voteRes = computeVoteResolution(groupPropuestas, studentVotes);
+  const explicitlyActive =
+    groupPropuestas.find((p) => p.propuesta_activa === true) ?? null;
+
+  if (explicitlyActive) {
+    return {
+      voteCounts: voteRes.voteCounts,
+      studentVotes,
+      winner: explicitlyActive,
+      isTie: false,
+      tiedProposals: [],
+      needsConsensus: false,
+      consensusCandidate: null,
+    };
+  }
+
+  return {
+    voteCounts: voteRes.voteCounts,
+    studentVotes,
+    winner: voteRes.voteWinner,
+    isTie: voteRes.isTie,
+    tiedProposals: voteRes.tiedProposals,
+    needsConsensus: voteRes.needsConsensus,
+    consensusCandidate: voteRes.consensusCandidate,
   };
 }
 
@@ -1447,14 +1452,15 @@ export async function castVotoEtapa2ToSupabase(params: {
   }
   if (res.error) throw new Error(res.error.message);
 
-  // If 4 votes are now reached with a unique winner, persist propuesta_activa automatically
-  try {
-    const [{ data: latestProps }, { data: latestVotes }] = await Promise.all([
+  // Sync public.propuestas.propuesta_activa automatically when voting resolves a winner
+  const [{ data: latestProps, error: lpErr }, { data: latestVotes, error: lvErr }] =
+    await Promise.all([
       supabase.from('propuestas').select('*'),
       supabase.from('votos_etapa2').select('*'),
     ]);
 
-    const groupProps = ((latestProps ?? []) as Record<string, unknown>[])
+  if (!lpErr && !lvErr) {
+    const groupProps: PropuestaRecord[] = ((latestProps ?? []) as Record<string, unknown>[])
       .filter((r) =>
         matchesGroupScope(
           {
@@ -1479,7 +1485,7 @@ export async function castVotoEtapa2ToSupabase(params: {
         propuesta_activa: Boolean(r.propuesta_activa),
       }));
 
-    const groupVotes = ((latestVotes ?? []) as Record<string, unknown>[])
+    const groupVotes: VotoEtapa2Record[] = ((latestVotes ?? []) as Record<string, unknown>[])
       .filter((r) =>
         matchesGroupScope(
           {
@@ -1490,6 +1496,7 @@ export async function castVotoEtapa2ToSupabase(params: {
           params.grupoNumero
         )
       )
+      .filter((r) => String(r.quien_vota ?? '').trim().toUpperCase() !== '__PROFE_GANADORA__')
       .map((r) => ({
         id: r.id as string | number | undefined,
         grupo: String(r.grupo ?? ''),
@@ -1500,17 +1507,24 @@ export async function castVotoEtapa2ToSupabase(params: {
         propuesta_elegida: String(r.propuesta_elegida ?? ''),
       }));
 
-    const resolved = resolveEtapa2GroupState(groupProps, groupVotes);
-    if (resolved.winner && !resolved.winner.propuesta_activa) {
+    const voteRes = computeVoteResolution(groupProps, groupVotes);
+    if (voteRes.voteWinner) {
       await setPropuestaGanadoraToSupabase({
         grupoNumero: params.grupoNumero,
         codigoGrupo: cleanCode,
-        propuestaId: resolved.winner.id,
-        propuestaTitulo: resolved.winner.titulo,
+        propuestaId: voteRes.voteWinner.id,
+        propuestaTitulo: voteRes.voteWinner.titulo,
       });
+    } else if (groupVotes.length >= MAX_STUDENTS_PER_GROUP && (voteRes.isTie || voteRes.needsConsensus)) {
+      // If vote updates resulted in a tie or pending consensus, ensure none remains TRUE
+      const { error: clearErr } = await supabase
+        .from('propuestas')
+        .update({ propuesta_activa: false })
+        .eq('grupo', grupoLabel);
+      if (clearErr) {
+        throw new Error(clearErr.message);
+      }
     }
-  } catch {
-    // Non-blocking: UI also resolves dynamically
   }
 
   return res.data as VotoEtapa2Record;
@@ -1521,6 +1535,7 @@ export async function resetVotosGrupoEtapa2(params: {
   codigoGrupo?: string;
 }): Promise<void> {
   const cleanCode = (params.codigoGrupo || '').trim().toUpperCase();
+  const grupoLabel = cleanCode || `Grupo ${params.grupoNumero}`;
   const { data: allVotes, error: findErr } = await supabase
     .from('votos_etapa2')
     .select('*');
@@ -1548,28 +1563,12 @@ export async function resetVotosGrupoEtapa2(params: {
     if (delErr) throw new Error(delErr.message);
   }
 
-  // Also clear propuesta_activa on this group's proposals if column exists
-  const { data: allProps } = await supabase.from('propuestas').select('*');
-  const propIds = ((allProps ?? []) as Record<string, unknown>[])
-    .filter((r) =>
-      matchesGroupScope(
-        {
-          codigo_grupo: String(r.codigo_grupo ?? ''),
-          grupo: String(r.grupo ?? ''),
-        },
-        cleanCode,
-        params.grupoNumero
-      )
-    )
-    .map((r) => r.id)
-    .filter((id) => id !== undefined && id !== null);
-
-  if (propIds.length > 0) {
-    await supabase
-      .from('propuestas')
-      .update({ propuesta_activa: false })
-      .in('id', propIds);
-  }
+  // Clear propuesta_activa on this group's proposals
+  const { error: clearByGrupoErr } = await supabase
+    .from('propuestas')
+    .update({ propuesta_activa: false })
+    .eq('grupo', grupoLabel);
+  if (clearByGrupoErr) throw new Error(clearByGrupoErr.message);
 }
 
 export async function setPropuestaGanadoraToSupabase(params: {
@@ -1580,85 +1579,40 @@ export async function setPropuestaGanadoraToSupabase(params: {
   propuestaTitulo: string;
 }): Promise<void> {
   const cleanCode = (params.codigoGrupo || '').trim().toUpperCase();
-  const grupoLabel = cleanCode || `Grupo ${params.grupoNumero}`;
+  const fallbackGrupo = cleanCode || `Grupo ${params.grupoNumero}`;
 
-  const { data: allProps, error: pErr } = await supabase.from('propuestas').select('*');
-  if (pErr) throw new Error(pErr.message);
+  // Determine exact grupo string of the winning proposal
+  const { data: winRow, error: winLookupErr } = await supabase
+    .from('propuestas')
+    .select('id, grupo')
+    .eq('id', params.propuestaId)
+    .single();
+  if (winLookupErr) throw new Error(winLookupErr.message);
 
-  const groupPropIds = ((allProps ?? []) as Record<string, unknown>[])
-    .filter((r) =>
-      matchesGroupScope(
-        {
-          codigo_grupo: String(r.codigo_grupo ?? ''),
-          grupo: String(r.grupo ?? ''),
-        },
-        cleanCode,
-        params.grupoNumero
-      )
-    )
-    .map((r) => r.id)
-    .filter((id) => id !== undefined && id !== null);
+  const targetGrupo = String(winRow?.grupo ?? '').trim() || fallbackGrupo;
 
-  let usedPropuestaActivaCol = false;
-  if (groupPropIds.length > 0) {
-    const resetRes = await supabase
+  // 1. Set propuesta_activa = true for the winning proposal
+  const { error: setTrueErr } = await supabase
+    .from('propuestas')
+    .update({ propuesta_activa: true })
+    .eq('id', params.propuestaId);
+  if (setTrueErr) throw new Error(setTrueErr.message);
+
+  // 2. Set propuesta_activa = false for all other proposals in the same group
+  const { error: setFalseErr } = await supabase
+    .from('propuestas')
+    .update({ propuesta_activa: false })
+    .eq('grupo', targetGrupo)
+    .neq('id', params.propuestaId);
+  if (setFalseErr) throw new Error(setFalseErr.message);
+
+  // Also ensure no other proposal sharing the same codigo_grupo remains TRUE
+  if (cleanCode && targetGrupo.toUpperCase() !== cleanCode) {
+    await supabase
       .from('propuestas')
       .update({ propuesta_activa: false })
-      .in('id', groupPropIds);
-
-    if (!resetRes.error) {
-      const winRes = await supabase
-        .from('propuestas')
-        .update({ propuesta_activa: true })
-        .eq('id', params.propuestaId);
-      if (!winRes.error) {
-        usedPropuestaActivaCol = true;
-      }
-    }
-  }
-
-  if (!usedPropuestaActivaCol) {
-    // Fallback if user created propuestas without propuesta_activa column:
-    // store winner marker in votos_etapa2 so it persists across devices
-    const { data: allVotes } = await supabase.from('votos_etapa2').select('*');
-    const marker = ((allVotes ?? []) as Record<string, unknown>[]).find((r) => {
-      const sameGroup = matchesGroupScope(
-        {
-          codigo_grupo: String(r.codigo_grupo ?? ''),
-          grupo: String(r.grupo ?? ''),
-        },
-        cleanCode,
-        params.grupoNumero
-      );
-      return (
-        sameGroup &&
-        String(r.quien_vota ?? '').trim().toUpperCase() === TEACHER_WINNER_MARKER
-      );
-    });
-
-    if (marker?.id) {
-      await supabase
-        .from('votos_etapa2')
-        .update({ propuesta_elegida: String(params.propuestaId) })
-        .eq('id', marker.id);
-    } else {
-      const ins = await supabase.from('votos_etapa2').insert({
-        grupo: grupoLabel,
-        codigo_grupo: cleanCode,
-        quien_vota: TEACHER_WINNER_MARKER,
-        propuesta_elegida: String(params.propuestaId),
-      });
-      if (
-        ins.error &&
-        (ins.error.code === 'PGRST204' || ins.error.message.includes('column'))
-      ) {
-        await supabase.from('votos_etapa2').insert({
-          grupo: grupoLabel,
-          quien_vota: TEACHER_WINNER_MARKER,
-          propuesta_elegida: String(params.propuestaId),
-        });
-      }
-    }
+      .eq('codigo_grupo', cleanCode)
+      .neq('id', params.propuestaId);
   }
 
   // Sync winning proposal title to grupos.proyecto_titulo (best-effort)
@@ -1673,6 +1627,46 @@ export async function setPropuestaGanadoraToSupabase(params: {
       // non-blocking
     }
   }
+}
+
+export async function fetchActivePropuestaEtapa3FromSupabase(params: {
+  grupoNumero: number;
+  codigoGrupo?: string;
+}): Promise<PropuestaRecord | null> {
+  const cleanCode = (params.codigoGrupo || '').trim().toUpperCase();
+  const grupoActual = cleanCode || `Grupo ${params.grupoNumero}`;
+
+  const { data, error } = await supabase
+    .from('propuestas')
+    .select('*')
+    .eq('grupo', grupoActual)
+    .eq('propuesta_activa', true)
+    .limit(1);
+
+  if (error) {
+    throw new Error(error.message);
+  }
+
+  const row = (data?.[0] as Record<string, unknown> | undefined) ?? undefined;
+  if (!row) {
+    return null;
+  }
+
+  return {
+    id: row.id as string | number,
+    grupo: String(row.grupo ?? ''),
+    nombre_alumno: String(row.nombre_alumno ?? ''),
+    codigo_grupo: String(row.codigo_grupo ?? '').trim().toUpperCase(),
+    titulo: String(row.titulo ?? ''),
+    descripcion: String(row.descripcion ?? ''),
+    materiales: String(row.materiales ?? ''),
+    costo: String(row.costo ?? ''),
+    viabilidad_tecnica: String(row.viabilidad_tecnica ?? ''),
+    viabilidad_economica: String(row.viabilidad_economica ?? ''),
+    foto_url: row.foto_url ? String(row.foto_url) : undefined,
+    fecha: row.fecha ? String(row.fecha) : undefined,
+    propuesta_activa: Boolean(row.propuesta_activa),
+  };
 }
 
 export function normalizeEtapa3Rol(raw: unknown): Etapa3RolName | '' {
