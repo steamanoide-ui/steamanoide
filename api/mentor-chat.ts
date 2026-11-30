@@ -3,6 +3,7 @@ import { GoogleGenAI, ThinkingLevel } from '@google/genai';
 interface ApiRequest {
   method?: string;
   body?: unknown;
+  headers?: Record<string, string | string[] | undefined>;
 }
 
 interface ApiResponse {
@@ -12,13 +13,34 @@ interface ApiResponse {
   setHeader: (name: string, value: string) => void;
 }
 
-function getGeminiApiKey(): string {
-  const raw = process.env.GEMINI_API_KEY;
+function normalizeGeminiKey(raw: unknown): string {
   const trimmed = typeof raw === 'string' ? raw.trim() : '';
-  if (!trimmed || trimmed === 'MY_GEMINI_API_KEY') {
+  if (
+    !trimmed ||
+    trimmed === 'MY_GEMINI_API_KEY' ||
+    trimmed === 'undefined' ||
+    trimmed === 'null'
+  ) {
     return '';
   }
   return trimmed;
+}
+
+function getGeminiApiKey(clientFallback?: unknown): string {
+  const procVite = normalizeGeminiKey(process.env.VITE_GEMINI_API_KEY);
+  if (procVite) return procVite;
+
+  const procGemini = normalizeGeminiKey(process.env.GEMINI_API_KEY);
+  if (procGemini) return procGemini;
+
+  const metaEnv = (import.meta as unknown as { env?: Record<string, unknown> })?.env;
+  const metaVite = normalizeGeminiKey(metaEnv?.VITE_GEMINI_API_KEY);
+  if (metaVite) return metaVite;
+
+  const headerOrBodyKey = normalizeGeminiKey(clientFallback);
+  if (headerOrBodyKey) return headerOrBodyKey;
+
+  return '';
 }
 
 function getGeminiClient(apiKey: string): GoogleGenAI {
@@ -94,10 +116,13 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
   }
 
   try {
-    const geminiKey = getGeminiApiKey();
+    const body = parseBody(req.body);
+    const headerKeyRaw = req.headers?.['x-gemini-api-key'];
+    const headerKey = Array.isArray(headerKeyRaw) ? headerKeyRaw[0] : headerKeyRaw;
+    const geminiKey = getGeminiApiKey(body.viteGeminiKey ?? headerKey);
     if (!geminiKey) {
       const missingError =
-        'El mentor inteligente aún no tiene configurada la clave GEMINI_API_KEY en Settings > Secrets.';
+        'El mentor inteligente aún no tiene configurada la clave VITE_GEMINI_API_KEY en Settings > Secrets.';
       console.error('[Mentor Gemini]', missingError);
       res.status(500).json({
         code: 'MISSING_API_KEY',
@@ -106,7 +131,6 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       return;
     }
 
-    const body = parseBody(req.body);
     const {
       message,
       history,
@@ -264,7 +288,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     if (isInvalidApiKeyError(err)) {
       res.status(401).json({
         code: 'INVALID_API_KEY',
-        error: 'La llave GEMINI_API_KEY no es válida. Revísala en las variables de entorno.',
+        error: 'La llave VITE_GEMINI_API_KEY / GEMINI_API_KEY no es válida. Revísala en Settings > Secrets.',
         detail: rawMsg,
       });
       return;

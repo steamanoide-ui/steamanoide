@@ -1,8 +1,11 @@
 import 'dotenv/config';
+import dotenv from 'dotenv';
 import crypto from 'crypto';
 import express from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
+
+dotenv.config({ path: '.env.local', override: false });
 import mentorChatHandler from './api/mentor-chat.ts';
 import { CLASS_ACCESS_CODE } from './src/constants/steamConfig.ts';
 

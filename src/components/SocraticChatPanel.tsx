@@ -7,6 +7,7 @@ import {
   RefreshCw,
   Send,
 } from 'lucide-react';
+import { hasClientGeminiApiKey, requestMentorChat } from '../lib/mentorService';
 import type { ChatMensaje, GroupTheme, StageDefinition } from '../types';
 
 interface SocraticChatPanelProps {
@@ -74,11 +75,8 @@ export function SocraticChatPanel({
     const timeoutId = window.setTimeout(() => controller.abort(), 25000);
 
     try {
-      const res = await fetch('/api/mentor-chat', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        signal: controller.signal,
-        body: JSON.stringify({
+      const data = await requestMentorChat(
+        {
           message: cleanMessage,
           history: historyToSend,
           etapaNumero: stage.numero,
@@ -89,32 +87,18 @@ export function SocraticChatPanel({
           codigoGrupo,
           alumnoNombre,
           borradorTexto,
-        }),
-      });
-
-      let data: { reply?: string; error?: string; code?: string; detail?: string } = {};
-      const contentType = res.headers.get('content-type') || '';
-      if (contentType.includes('application/json')) {
-        try {
-          data = await res.json();
-        } catch (jsonErr) {
-          console.error('[Mentor] Error al leer respuesta JSON de /api/mentor-chat:', jsonErr);
-          data = {};
-        }
-      } else {
-        const rawText = await res.text().catch(() => '');
-        console.error(
-          `[Mentor] Respuesta no JSON (${res.status}) desde /api/mentor-chat:`,
-          rawText.slice(0, 300)
-        );
-      }
+        },
+        controller.signal
+      );
 
       if (data.code === 'MISSING_API_KEY') {
-        console.error('[Mentor] Falta GEMINI_API_KEY:', data.detail || data.error);
+        console.error('[Mentor] Falta VITE_GEMINI_API_KEY / GEMINI_API_KEY:', data.detail || data.error);
         setIsBusy503(false);
         setErrorMsg(
-          data.error ||
-            'El mentor aún no tiene configurada la clave GEMINI_API_KEY en Settings > Secrets.'
+          hasClientGeminiApiKey()
+            ? 'No pudimos validar la conexión del mentor. Intenta nuevamente.'
+            : data.error ||
+                'El mentor aún no tiene configurada la clave VITE_GEMINI_API_KEY en Settings > Secrets.'
         );
         setLastFailedPrompt({
           message: cleanMessage,
@@ -128,7 +112,7 @@ export function SocraticChatPanel({
         setIsBusy503(false);
         setErrorMsg(
           data.error ||
-            'La llave GEMINI_API_KEY no es válida. Revísala en Settings > Secrets.'
+            'La llave VITE_GEMINI_API_KEY no es válida. Revísala en Settings > Secrets.'
         );
         setLastFailedPrompt({
           message: cleanMessage,
@@ -137,8 +121,8 @@ export function SocraticChatPanel({
         return;
       }
 
-      if (res.status === 503 || res.status === 429 || data.code === 'MENTOR_BUSY') {
-        console.error('[Mentor] Gemini ocupado/cuota:', res.status, data.detail || data.error);
+      if (data.status === 503 || data.status === 429 || data.code === 'MENTOR_BUSY') {
+        console.error('[Mentor] Gemini ocupado/cuota:', data.status, data.detail || data.error);
         setIsBusy503(true);
         setErrorMsg(data.error || 'El mentor está ocupado, intenta en 1 minuto');
         setLastFailedPrompt({
@@ -148,8 +132,8 @@ export function SocraticChatPanel({
         return;
       }
 
-      if (!res.ok || !data.reply) {
-        console.error('[Mentor] Error de respuesta:', res.status, data.detail || data.error || data);
+      if (!data.ok || !data.reply) {
+        console.error('[Mentor] Error de respuesta:', data.status, data.detail || data.error || data);
         const friendlyError =
           data.error && !data.error.trim().startsWith('{')
             ? data.error

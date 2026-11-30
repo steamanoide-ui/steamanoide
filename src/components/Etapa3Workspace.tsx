@@ -20,6 +20,7 @@ import {
   ETAPA3_ROLES,
   ETAPA3_SETUP_SQL,
 } from '../constants/steamConfig';
+import { requestMentorChat } from '../lib/mentorService';
 import { supabase } from '../lib/supabaseClient';
 import {
   castVotoEtapa3ToSupabase,
@@ -425,32 +426,23 @@ export function Etapa3Workspace({
     }`;
 
     try {
-      const res = await fetch('/api/mentor-chat', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          message: `Ayúdame como Asesor a preparar mi hipótesis del rol ${rol} en formato "Si... entonces... porque..." usando la propuesta ganadora "${effectiveWinner.titulo}".`,
-          etapaNumero: 3,
-          etapaTitulo: 'Hipótesis',
-          grupoNumero,
-          codigoGrupo: activeCode,
-          alumnoNombre: owner?.estudiante || activeStudentName,
-          asesorEtapa3: {
-            rol,
-            estudiante: owner?.estudiante || activeStudentName,
-            preguntaEtapa2: winningProposalContext,
-            problemaEtapa1: stage1Summary,
-            borradorHipotesis: draftsByRol[rol] || '',
-          },
-        }),
+      const data = await requestMentorChat({
+        message: `Ayúdame como Asesor a preparar mi hipótesis del rol ${rol} en formato "Si... entonces... porque..." usando la propuesta ganadora "${effectiveWinner.titulo}".`,
+        etapaNumero: 3,
+        etapaTitulo: 'Hipótesis',
+        grupoNumero,
+        codigoGrupo: activeCode,
+        alumnoNombre: owner?.estudiante || activeStudentName,
+        asesorEtapa3: {
+          rol,
+          estudiante: owner?.estudiante || activeStudentName,
+          preguntaEtapa2: winningProposalContext,
+          problemaEtapa1: stage1Summary,
+          borradorHipotesis: draftsByRol[rol] || '',
+        },
       });
 
-      const contentType = res.headers.get('content-type') || '';
-      const data = contentType.includes('application/json')
-        ? ((await res.json()) as { reply?: string; error?: string })
-        : {};
-
-      if (!res.ok || !data.reply) {
+      if (!data.ok || !data.reply) {
         throw new Error(
           data.error || 'No se pudo obtener ayuda del Asesor en este momento.'
         );
