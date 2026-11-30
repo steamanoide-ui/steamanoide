@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react';
 import {
-  Award,
   Camera,
   Check,
   CheckCircle2,
@@ -9,7 +8,6 @@ import {
   Edit3,
   Image as ImageIcon,
   KeyRound,
-  Lock,
   MessageSquare,
   Save,
   Send,
@@ -32,10 +30,12 @@ import type {
   EtapaRecord,
   GrupoRecord,
   PropuestaRecord,
+  RolEtapa3Record,
   SessionUser,
   VotoEtapa2Record,
 } from '../types';
-import { Etapa2Workspace, formatCOP } from './Etapa2Workspace';
+import { Etapa2Workspace } from './Etapa2Workspace';
+import { Etapa3Workspace } from './Etapa3Workspace';
 import { SocraticChatPanel } from './SocraticChatPanel';
 
 interface GroupWorkspaceViewProps {
@@ -48,7 +48,9 @@ interface GroupWorkspaceViewProps {
   etapas: EtapaRecord[];
   propuestas: PropuestaRecord[];
   votosEtapa2: VotoEtapa2Record[];
+  rolesEtapa3?: RolEtapa3Record[];
   etapa2MissingTables?: string[];
+  etapa3MissingTables?: string[];
   onSelectGroup: (selection: {
     grupoId?: string | number;
     grupoNumero: number;
@@ -70,7 +72,9 @@ export function GroupWorkspaceView({
   etapas,
   propuestas,
   votosEtapa2,
+  rolesEtapa3 = [],
   etapa2MissingTables = [],
+  etapa3MissingTables = [],
   onSelectGroup,
   onBackToGroups,
   onDataUpdated,
@@ -135,10 +139,11 @@ export function GroupWorkspaceView({
     groupPropuestas,
     groupVotos
   );
-  const isStage3Locked = !winningProposal;
 
   // For teachers inspecting Etapa 1 inside workspace, allow picking which student's row to view
   const stage1Rows = groupEtapas.filter((e) => e.etapa_numero === 1);
+  const stage2Record = groupEtapas.find((e) => e.etapa_numero === 2);
+  const stage3Record = groupEtapas.find((e) => e.etapa_numero === 3);
   const [teacherSelectedStudent, setTeacherSelectedStudent] = useState<string>('');
 
   const targetOwnerName =
@@ -548,7 +553,6 @@ export function GroupWorkspaceView({
           {STAGES.map((st) => {
             const stRecords = groupEtapas.filter((e) => e.etapa_numero === st.numero);
             const isActive = st.numero === activeStageNum;
-            const isLocked = st.numero === 3 && isStage3Locked;
             const isDone =
               st.numero === 1 && session.role === 'student'
                 ? Boolean(
@@ -571,7 +575,7 @@ export function GroupWorkspaceView({
                 style={{
                   backgroundColor: isActive ? theme.hex : '#FFFFFF',
                   borderColor: isActive ? theme.hex : isDone ? theme.softBorder : '#E2E8F0',
-                  color: isActive ? '#FFFFFF' : isLocked ? '#64748B' : '#0F172A',
+                  color: isActive ? '#FFFFFF' : '#0F172A',
                 }}
                 className="flex min-h-[46px] shrink-0 items-center gap-2 rounded-xl border px-3.5 py-2 text-sm font-semibold transition-all whitespace-nowrap"
               >
@@ -586,9 +590,7 @@ export function GroupWorkspaceView({
                   }}
                   className="flex h-6 w-6 items-center justify-center rounded-md font-mono text-xs font-bold tabular-nums"
                 >
-                  {isLocked && !isActive ? (
-                    <Lock className="h-3.5 w-3.5" />
-                  ) : isDone && !isActive ? (
+                  {isDone && !isActive ? (
                     <Check className="h-3.5 w-3.5" />
                   ) : (
                     st.numero
@@ -686,19 +688,6 @@ export function GroupWorkspaceView({
                   Muro del grupo {activeCode ? `(${activeCode})` : ''}: cada quien sube su propuesta individual y votan para elegir la ganadora.
                 </span>
               </div>
-            ) : activeStageNum === 3 && winningProposal ? (
-              <div
-                style={{ backgroundColor: theme.softBg, borderColor: theme.softBorder }}
-                className="mt-3 rounded-xl border p-3.5 space-y-1"
-              >
-                <div className="flex items-center gap-2 text-xs font-bold text-slate-900">
-                  <Award className="h-4 w-4 shrink-0" style={{ color: theme.hex }} />
-                  <span>Propuesta ganadora activa: {winningProposal.titulo}</span>
-                </div>
-                <p className="text-xs text-slate-700">
-                  Autor: {winningProposal.nombre_alumno} · Costo: {formatCOP(winningProposal.costo)} · Materiales: {winningProposal.materiales}
-                </p>
-              </div>
             ) : null}
 
             {/* Teacher quick switcher across students in Etapa 1 */}
@@ -744,28 +733,22 @@ export function GroupWorkspaceView({
               onDataUpdated={onDataUpdated}
               onGoToStage={(num) => setActiveStageNum(num)}
             />
-          ) : activeStageNum === 3 && isStage3Locked && session.role === 'student' ? (
-            <div className="border-t border-slate-100 pt-5">
-              <div className="rounded-2xl border-2 border-slate-200 bg-slate-50 p-6 text-center space-y-3">
-                <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-slate-200 text-slate-700">
-                  <Lock className="h-6 w-6" />
-                </div>
-                <h3 className="font-display text-lg font-extrabold text-slate-900">
-                  Etapa 3 bloqueada hasta que haya propuesta ganadora
-                </h3>
-                <p className="mx-auto max-w-md text-sm text-slate-600 leading-relaxed">
-                  Primero suban sus propuestas individuales en la Etapa 2 y elijan por votación (o decisión del profesor) la propuesta ganadora del grupo.
-                </p>
-                <button
-                  type="button"
-                  onClick={() => setActiveStageNum(2)}
-                  style={{ backgroundColor: theme.hex }}
-                  className="inline-flex min-h-[46px] items-center justify-center gap-2 rounded-xl px-5 text-sm font-bold text-white shadow-sm hover:opacity-95"
-                >
-                  Ir a Etapa 2 (Propuestas y Votación)
-                </button>
-              </div>
-            </div>
+          ) : activeStageNum === 3 ? (
+            <Etapa3Workspace
+              grupoId={activeGrupoId}
+              grupoNumero={grupoNumero}
+              activeCode={activeCode}
+              theme={theme}
+              session={session}
+              stage1Rows={stage1Rows}
+              stage2Record={stage2Record}
+              stage3Record={stage3Record}
+              propuestas={propuestas}
+              votosEtapa2={votosEtapa2}
+              rolesEtapa3={rolesEtapa3}
+              etapa3MissingTables={etapa3MissingTables}
+              onDataUpdated={onDataUpdated}
+            />
           ) : (
             <>
               {/* Activities */}

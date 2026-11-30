@@ -1,5 +1,6 @@
 import { supabase } from './supabaseClient';
 import {
+  ETAPA3_ROLES,
   formatGradoGG_G,
   getGroupTheme,
   MAX_STUDENTS_PER_GROUP,
@@ -8,11 +9,16 @@ import {
 import type {
   AlumnoRecord,
   ChatMensaje,
+  Etapa3HypothesisEntry,
+  Etapa3RolName,
+  Etapa3StatePayload,
+  Etapa3VoteEntry,
   EtapaComentario,
   EtapaRecord,
   EvaluacionRecord,
   GrupoRecord,
   PropuestaRecord,
+  RolEtapa3Record,
   SupabaseStatus,
   VotoEtapa2Record,
 } from '../types';
@@ -25,6 +31,7 @@ export interface WorkspaceData {
   evaluaciones: EvaluacionRecord[];
   propuestas: PropuestaRecord[];
   votosEtapa2: VotoEtapa2Record[];
+  rolesEtapa3: RolEtapa3Record[];
 }
 
 const GROUP_CODE_REGEX = /^[A-Z0-9_-]{2,15}-[EG][1-9]-[A-Z0-9]{4}$/;
@@ -154,7 +161,7 @@ function splitChatAndComments(
 }
 
 export async function fetchAllWorkspaceData(): Promise<WorkspaceData> {
-  const [gruposRes, alumnosRes, etapasRes, evalsRes, propuestasRes, votosRes] =
+  const [gruposRes, alumnosRes, etapasRes, evalsRes, propuestasRes, votosRes, roles3Res] =
     await Promise.all([
       supabase.from('grupos').select('*').order('id', { ascending: true }),
       supabase.from('alumnos').select('*').order('created_at', { ascending: true }),
@@ -162,6 +169,7 @@ export async function fetchAllWorkspaceData(): Promise<WorkspaceData> {
       supabase.from('evaluaciones').select('*').order('updated_at', { ascending: false }),
       supabase.from('propuestas').select('*').order('id', { ascending: true }),
       supabase.from('votos_etapa2').select('*').order('id', { ascending: true }),
+      supabase.from('roles_etapa3').select('*').order('id', { ascending: true }),
     ]);
 
   const errors = [
@@ -186,6 +194,15 @@ export async function fetchAllWorkspaceData(): Promise<WorkspaceData> {
     )
     .map((x) => x.table);
 
+  const etapa3MissingTables =
+    roles3Res.error &&
+    (roles3Res.error.code === 'PGRST205' ||
+      roles3Res.error.code === '42P01' ||
+      roles3Res.error.code === '42501' ||
+      roles3Res.error.message?.toLowerCase().includes('permission denied'))
+      ? ['roles_etapa3']
+      : [];
+
   const permissionDenied = errors.some(
     (x) =>
       x.err?.code === '42501' ||
@@ -203,6 +220,7 @@ export async function fetchAllWorkspaceData(): Promise<WorkspaceData> {
         permissionDenied,
         missingTables,
         etapa2MissingTables,
+        etapa3MissingTables,
         errorMessage: errors.map((e) => `${e.table}: ${e.err?.message}`).join(' | '),
       },
       grupos: [],
@@ -211,6 +229,7 @@ export async function fetchAllWorkspaceData(): Promise<WorkspaceData> {
       evaluaciones: [],
       propuestas: [],
       votosEtapa2: [],
+      rolesEtapa3: [],
     };
   }
 
@@ -399,12 +418,33 @@ export async function fetchAllWorkspaceData(): Promise<WorkspaceData> {
     created_at: row.created_at ? String(row.created_at) : undefined,
   }));
 
+  const rawRoles3 = !roles3Res.error
+    ? ((roles3Res.data ?? []) as Record<string, unknown>[])
+    : [];
+  const rolesEtapa3: RolEtapa3Record[] = rawRoles3.map((row) => ({
+    id: row.id as string | number | undefined,
+    grupo: String(row.grupo ?? '').trim(),
+    codigo_grupo: row.codigo_grupo
+      ? String(row.codigo_grupo).trim().toUpperCase()
+      : undefined,
+    estudiante: String(row.estudiante ?? '').trim(),
+    rol_principal: normalizeEtapa3Rol(row.rol_principal),
+    rol_extra: normalizeEtapa3Rol(row.rol_extra),
+    es_supernumerario: Boolean(row.es_supernumerario),
+    hipotesis_principal: row.hipotesis_principal ? String(row.hipotesis_principal) : '',
+    hipotesis_extra: row.hipotesis_extra ? String(row.hipotesis_extra) : '',
+    voto_rol: row.voto_rol ? String(row.voto_rol) : '',
+    enviado_profe: Boolean(row.enviado_profe),
+    updated_at: row.updated_at ? String(row.updated_at) : undefined,
+  }));
+
   return {
     status: {
       connected: true,
       permissionDenied: false,
       missingTables: [],
       etapa2MissingTables,
+      etapa3MissingTables,
     },
     grupos,
     alumnos,
@@ -412,6 +452,7 @@ export async function fetchAllWorkspaceData(): Promise<WorkspaceData> {
     evaluaciones,
     propuestas,
     votosEtapa2,
+    rolesEtapa3,
   };
 }
 
@@ -866,6 +907,7 @@ export async function saveEtapaToSupabase(params: {
   chat_historial: ChatMensaje[];
   comentarios?: EtapaComentario[];
   ultimo_editor: string;
+  etapa3State?: Etapa3StatePayload;
 }): Promise<EtapaRecord> {
   const grupo = await ensureGrupoRecord(params.grupoNumero, params.grupoId);
   const cleanCode = (params.codigoGrupo || '').trim().toUpperCase();
@@ -905,6 +947,27 @@ export async function saveEtapaToSupabase(params: {
     return true;
   });
 
+  const existingRawChat = parseArrayField<Record<string, unknown>>(
+    matchingRow?.chat_historial
+  );
+  const existingEtapa3Entry = existingRawChat.find(
+    (item) => item && item.rol === 'etapa3_state'
+  );
+  const etapa3Entries: Record<string, unknown>[] = params.etapa3State
+    ? [
+        {
+          id: 'etapa3-state',
+          rol: 'etapa3_state',
+          payload: params.etapa3State,
+          updated_at: new Date().toISOString(),
+        },
+      ]
+    : existingEtapa3Entry
+    ? [existingEtapa3Entry]
+    : [];
+
+  const mergedChatHistorial = [...params.chat_historial, ...etapa3Entries];
+
   const basePayload: Record<string, unknown> = {
     grupo_id: grupo.id,
     grupo_numero: params.grupoNumero,
@@ -914,7 +977,7 @@ export async function saveEtapaToSupabase(params: {
     foto_url: params.foto_url,
     actividades_completadas: params.actividades_completadas,
     completada: params.completada,
-    chat_historial: params.chat_historial,
+    chat_historial: mergedChatHistorial,
     ultimo_editor: params.ultimo_editor,
     creado_por: isStageOne ? cleanStudent : params.ultimo_editor,
     updated_at: new Date().toISOString(),
@@ -959,7 +1022,7 @@ export async function saveEtapaToSupabase(params: {
       }));
       const compatPayload = {
         ...basePayload,
-        chat_historial: [...params.chat_historial, ...commentEntries],
+        chat_historial: [...params.chat_historial, ...commentEntries, ...etapa3Entries],
       };
       res = await executeWrite(compatPayload);
     }
@@ -1610,4 +1673,588 @@ export async function setPropuestaGanadoraToSupabase(params: {
       // non-blocking
     }
   }
+}
+
+export function normalizeEtapa3Rol(raw: unknown): Etapa3RolName | '' {
+  const val = String(raw ?? '').trim().toUpperCase();
+  if (val === 'LÍDER' || val === 'LIDER') return 'LÍDER';
+  if (val === 'ADMINISTRADOR') return 'ADMINISTRADOR';
+  if (val === 'REDACTOR') return 'REDACTOR';
+  if (val === 'COMUNICADOR') return 'COMUNICADOR';
+  return '';
+}
+
+function buildEtapa3SummaryText(
+  state: Etapa3StatePayload,
+  rolesRows: RolEtapa3Record[]
+): string {
+  const lines: string[] = [];
+  if (state.preguntaEtapa2?.trim()) {
+    lines.push(`Pregunta Etapa 2: ${state.preguntaEtapa2.trim()}`);
+    lines.push('');
+  }
+  lines.push('Aportes e hipótesis por rol:');
+  for (const roleDef of ETAPA3_ROLES) {
+    const entry = state.hipotesisPorRol[roleDef.id];
+    const owner =
+      entry?.estudiante ||
+      rolesRows.find(
+        (r) => r.rol_principal === roleDef.id || r.rol_extra === roleDef.id
+      )?.estudiante ||
+      'Sin asignar';
+    const hyp = entry?.hipotesis?.trim() || 'Pendiente';
+    lines.push(`- ${roleDef.label} (${owner}): ${hyp}`);
+  }
+  const votesList = Object.values(state.votosPorEstudiante || {});
+  if (votesList.length > 0) {
+    lines.push('');
+    lines.push(`Votación (${votesList.length} votos):`);
+    for (const v of votesList) {
+      lines.push(`- ${v.estudiante} votó por ${v.rolElegido}`);
+    }
+  }
+  if (state.ganadoraRol) {
+    const winEntry = state.hipotesisPorRol[state.ganadoraRol];
+    lines.push('');
+    lines.push(
+      `Hipótesis ganadora para trabajar: ${state.ganadoraRol}${
+        winEntry?.estudiante ? ` (${winEntry.estudiante})` : ''
+      } -> ${winEntry?.hipotesis || ''}`
+    );
+  }
+  return lines.join('\n');
+}
+
+export async function fetchEtapa3StateFromSupabase(params: {
+  grupoId?: string | number;
+  grupoNumero: number;
+  codigoGrupo?: string;
+  rolesRows: RolEtapa3Record[];
+}): Promise<Etapa3StatePayload> {
+  const cleanCode = (params.codigoGrupo || '').trim().toUpperCase();
+  const { data: stage3Rows } = await supabase
+    .from('etapas')
+    .select('*')
+    .eq('etapa_numero', 3);
+
+  const matching = ((stage3Rows ?? []) as Record<string, unknown>[]).find((r) => {
+    const rowCode = String(r.codigo_grupo ?? '').trim().toUpperCase();
+    if (cleanCode) {
+      if (rowCode) return rowCode === cleanCode;
+      if (params.grupoId !== undefined) {
+        return String(r.grupo_id) === String(params.grupoId);
+      }
+      return false;
+    }
+    return !rowCode && Number(r.grupo_numero) === params.grupoNumero;
+  });
+
+  let state: Etapa3StatePayload = {
+    preguntaEtapa2: '',
+    hipotesisPorRol: {},
+    votosPorEstudiante: {},
+    ganadoraRol: '',
+    enviadoProfe: false,
+  };
+
+  if (matching) {
+    const rawChat = parseArrayField<Record<string, unknown>>(matching.chat_historial);
+    const stateItem = rawChat.find((item) => item && item.rol === 'etapa3_state');
+    if (stateItem && stateItem.payload && typeof stateItem.payload === 'object') {
+      const p = stateItem.payload as Partial<Etapa3StatePayload>;
+      state = {
+        preguntaEtapa2: typeof p.preguntaEtapa2 === 'string' ? p.preguntaEtapa2 : '',
+        hipotesisPorRol: p.hipotesisPorRol ? { ...p.hipotesisPorRol } : {},
+        votosPorEstudiante: p.votosPorEstudiante ? { ...p.votosPorEstudiante } : {},
+        ganadoraRol: normalizeEtapa3Rol(p.ganadoraRol),
+        enviadoProfe: Boolean(p.enviadoProfe ?? matching.completada),
+        enviadoPor: p.enviadoPor,
+        enviadoFecha: p.enviadoFecha,
+      };
+    } else if (matching.completada) {
+      state.enviadoProfe = true;
+    }
+  }
+
+  // Merge any columns stored directly on roles_etapa3 rows
+  for (const r of params.rolesRows) {
+    if (r.rol_principal && r.hipotesis_principal?.trim()) {
+      const existing = state.hipotesisPorRol[r.rol_principal];
+      if (!existing || !existing.hipotesis?.trim()) {
+        state.hipotesisPorRol[r.rol_principal] = {
+          rol: r.rol_principal,
+          estudiante: r.estudiante,
+          hipotesis: r.hipotesis_principal.trim(),
+          esSupernumerario: false,
+          updatedAt: r.updated_at,
+        };
+      }
+    }
+    if (r.rol_extra && r.hipotesis_extra?.trim()) {
+      const existing = state.hipotesisPorRol[r.rol_extra];
+      if (!existing || !existing.hipotesis?.trim()) {
+        state.hipotesisPorRol[r.rol_extra] = {
+          rol: r.rol_extra,
+          estudiante: r.estudiante,
+          hipotesis: r.hipotesis_extra.trim(),
+          esSupernumerario: true,
+          updatedAt: r.updated_at,
+        };
+      }
+    }
+    if (r.voto_rol) {
+      const votedRol = normalizeEtapa3Rol(r.voto_rol);
+      const key = r.estudiante.trim().toLowerCase();
+      if (votedRol && key && !state.votosPorEstudiante[key]) {
+        state.votosPorEstudiante[key] = {
+          estudiante: r.estudiante,
+          rolElegido: votedRol,
+          updatedAt: r.updated_at,
+        };
+      }
+    }
+    if (r.enviado_profe) {
+      state.enviadoProfe = true;
+    }
+  }
+
+  return state;
+}
+
+export function resolveEtapa3VotingState(
+  state: Etapa3StatePayload,
+  rolesRows: RolEtapa3Record[]
+): {
+  voteCounts: Record<Etapa3RolName, number>;
+  votes: Etapa3VoteEntry[];
+  activeMembersCount: number;
+  allVoted: boolean;
+  winnerRol: Etapa3RolName | '';
+  isTie: boolean;
+  tiedRoles: Etapa3RolName[];
+} {
+  const voteCounts: Record<Etapa3RolName, number> = {
+    LÍDER: 0,
+    ADMINISTRADOR: 0,
+    REDACTOR: 0,
+    COMUNICADOR: 0,
+  };
+
+  const votes = Object.values(state.votosPorEstudiante || {});
+  for (const v of votes) {
+    if (v.rolElegido && voteCounts[v.rolElegido] !== undefined) {
+      voteCounts[v.rolElegido] += 1;
+    }
+  }
+
+  const distinctMembers = new Set(
+    rolesRows.map((r) => r.estudiante.trim().toLowerCase()).filter(Boolean)
+  );
+  const activeMembersCount = Math.max(1, Math.min(4, distinctMembers.size || 4));
+  const coveredRoles = new Set<Etapa3RolName>();
+  for (const r of rolesRows) {
+    if (r.rol_principal) coveredRoles.add(r.rol_principal);
+    if (r.rol_extra) coveredRoles.add(r.rol_extra);
+  }
+  const allRolesAssignedOr4 = coveredRoles.size >= 4 || distinctMembers.size >= 4;
+  const allVoted =
+    votes.length > 0 &&
+    votes.length >= activeMembersCount &&
+    (allRolesAssignedOr4 || votes.length >= 4);
+
+  let maxVotes = 0;
+  for (const roleDef of ETAPA3_ROLES) {
+    if (voteCounts[roleDef.id] > maxVotes) {
+      maxVotes = voteCounts[roleDef.id];
+    }
+  }
+
+  const leaders =
+    maxVotes > 0
+      ? ETAPA3_ROLES.map((r) => r.id).filter((id) => voteCounts[id] === maxVotes)
+      : [];
+
+  const isTie = leaders.length > 1;
+  const winnerRol: Etapa3RolName | '' =
+    !isTie && leaders.length === 1 ? leaders[0] : '';
+
+  return {
+    voteCounts,
+    votes,
+    activeMembersCount,
+    allVoted,
+    winnerRol,
+    isTie,
+    tiedRoles: isTie ? leaders : [],
+  };
+}
+
+export async function saveRolEtapa3ToSupabase(params: {
+  grupoNumero: number;
+  codigoGrupo?: string;
+  estudiante: string;
+  rolPrincipal?: Etapa3RolName;
+  rolExtra?: Etapa3RolName | '';
+  esSupernumerario?: boolean;
+}): Promise<RolEtapa3Record> {
+  const cleanCode = (params.codigoGrupo || '').trim().toUpperCase();
+  const grupoLabel = cleanCode || `Grupo ${params.grupoNumero}`;
+  const cleanStudent = params.estudiante.trim();
+
+  if (cleanStudent.length < 2) {
+    throw new Error('Escribe tu nombre antes de elegir un rol.');
+  }
+
+  const { data: allRows, error: findErr } = await supabase
+    .from('roles_etapa3')
+    .select('*');
+  if (findErr) throw new Error(findErr.message);
+
+  const groupRows = ((allRows ?? []) as Record<string, unknown>[])
+    .filter((r) =>
+      matchesGroupScope(
+        {
+          codigo_grupo: String(r.codigo_grupo ?? ''),
+          grupo: String(r.grupo ?? ''),
+        },
+        cleanCode,
+        params.grupoNumero
+      )
+    )
+    .map((r) => ({
+      id: r.id as string | number,
+      estudiante: String(r.estudiante ?? '').trim(),
+      rol_principal: normalizeEtapa3Rol(r.rol_principal),
+      rol_extra: normalizeEtapa3Rol(r.rol_extra),
+      es_supernumerario: Boolean(r.es_supernumerario),
+    }));
+
+  const myExisting = groupRows.find(
+    (r) => r.estudiante.toLowerCase() === cleanStudent.toLowerCase()
+  );
+
+  const nextPrincipal = params.rolPrincipal ?? myExisting?.rol_principal ?? '';
+  if (!nextPrincipal) {
+    throw new Error('Primero elige tu rol principal.');
+  }
+
+  // Check if rolPrincipal is occupied by another student
+  if (params.rolPrincipal) {
+    const occupier = groupRows.find(
+      (r) =>
+        r.estudiante.toLowerCase() !== cleanStudent.toLowerCase() &&
+        (r.rol_principal === params.rolPrincipal || r.rol_extra === params.rolPrincipal)
+    );
+    if (occupier) {
+      throw new Error(`Ya ocupado por ${occupier.estudiante}`);
+    }
+  }
+
+  let nextExtra: Etapa3RolName | '' = myExisting?.rol_extra ?? '';
+  let nextSupernumerario = Boolean(myExisting?.es_supernumerario);
+
+  if (params.esSupernumerario !== undefined) {
+    nextSupernumerario = params.esSupernumerario;
+  }
+
+  if (params.rolExtra !== undefined) {
+    if (params.rolExtra && params.rolExtra === nextPrincipal) {
+      throw new Error('Tu 2.º rol (Supernumerario) debe ser distinto a tu rol principal.');
+    }
+    if (params.rolExtra) {
+      const occupierExtra = groupRows.find(
+        (r) =>
+          r.estudiante.toLowerCase() !== cleanStudent.toLowerCase() &&
+          (r.rol_principal === params.rolExtra || r.rol_extra === params.rolExtra)
+      );
+      if (occupierExtra) {
+        throw new Error(`Ya ocupado por ${occupierExtra.estudiante}`);
+      }
+      nextExtra = params.rolExtra;
+      nextSupernumerario = true;
+    } else {
+      nextExtra = '';
+      nextSupernumerario = false;
+    }
+  }
+
+  const minimalPayload: Record<string, unknown> = {
+    grupo: grupoLabel,
+    estudiante: cleanStudent,
+    rol_principal: nextPrincipal,
+    rol_extra: nextExtra,
+    es_supernumerario: nextSupernumerario,
+  };
+
+  const extendedPayload: Record<string, unknown> = {
+    ...minimalPayload,
+    codigo_grupo: cleanCode,
+    updated_at: new Date().toISOString(),
+  };
+
+  const execWrite = (payload: Record<string, unknown>) =>
+    myExisting?.id
+      ? supabase
+          .from('roles_etapa3')
+          .update(payload)
+          .eq('id', myExisting.id)
+          .select()
+          .single()
+      : supabase.from('roles_etapa3').insert(payload).select().single();
+
+  let res = await execWrite(extendedPayload);
+  if (
+    res.error &&
+    (res.error.code === 'PGRST204' ||
+      res.error.message.toLowerCase().includes('column'))
+  ) {
+    res = await execWrite(minimalPayload);
+  }
+  if (res.error) throw new Error(res.error.message);
+  return res.data as RolEtapa3Record;
+}
+
+export async function persistEtapa3WorkspaceState(params: {
+  grupoId?: string | number;
+  grupoNumero: number;
+  codigoGrupo?: string;
+  stage3Record?: EtapaRecord;
+  rolesRows: RolEtapa3Record[];
+  nextState: Etapa3StatePayload;
+  actorName: string;
+  markCompleted?: boolean;
+}): Promise<void> {
+  const summary = buildEtapa3SummaryText(params.nextState, params.rolesRows);
+  await saveEtapaToSupabase({
+    grupoId: params.grupoId,
+    grupoNumero: params.grupoNumero,
+    codigoGrupo: params.codigoGrupo,
+    alumnoNombre: params.actorName,
+    etapaNumero: 3,
+    titulo: STAGES.find((s) => s.numero === 3)?.titulo ?? 'Hipótesis',
+    contenido: summary,
+    foto_url: params.stage3Record?.foto_url || '',
+    actividades_completadas: params.stage3Record?.actividades_completadas || [],
+    completada:
+      params.markCompleted !== undefined
+        ? params.markCompleted
+        : Boolean(params.stage3Record?.completada || params.nextState.enviadoProfe),
+    chat_historial: params.stage3Record?.chat_historial || [],
+    comentarios: params.stage3Record?.comentarios || [],
+    ultimo_editor: params.actorName,
+    etapa3State: params.nextState,
+  });
+}
+
+export async function saveHipotesisEtapa3ToSupabase(params: {
+  grupoId?: string | number;
+  grupoNumero: number;
+  codigoGrupo?: string;
+  estudiante: string;
+  rol: Etapa3RolName;
+  esSupernumerario: boolean;
+  hipotesis: string;
+  preguntaEtapa2: string;
+  currentState: Etapa3StatePayload;
+  stage3Record?: EtapaRecord;
+  rolesRows: RolEtapa3Record[];
+}): Promise<Etapa3StatePayload> {
+  const cleanHyp = params.hipotesis.trim();
+  if (!cleanHyp) {
+    throw new Error('Escribe tu hipótesis antes de guardar.');
+  }
+
+  const nextEntry: Etapa3HypothesisEntry = {
+    rol: params.rol,
+    estudiante: params.estudiante.trim(),
+    hipotesis: cleanHyp,
+    esSupernumerario: params.esSupernumerario,
+    updatedAt: new Date().toISOString(),
+  };
+
+  const nextState: Etapa3StatePayload = {
+    ...params.currentState,
+    preguntaEtapa2: params.preguntaEtapa2.trim() || params.currentState.preguntaEtapa2 || '',
+    hipotesisPorRol: {
+      ...params.currentState.hipotesisPorRol,
+      [params.rol]: nextEntry,
+    },
+  };
+
+  // Best-effort direct column update in roles_etapa3
+  const myRow = params.rolesRows.find(
+    (r) => r.estudiante.trim().toLowerCase() === params.estudiante.trim().toLowerCase()
+  );
+  if (myRow?.id) {
+    const colField =
+      myRow.rol_extra === params.rol ? 'hipotesis_extra' : 'hipotesis_principal';
+    await supabase
+      .from('roles_etapa3')
+      .update({ [colField]: cleanHyp, updated_at: new Date().toISOString() })
+      .eq('id', myRow.id);
+  }
+
+  await persistEtapa3WorkspaceState({
+    grupoId: params.grupoId,
+    grupoNumero: params.grupoNumero,
+    codigoGrupo: params.codigoGrupo,
+    stage3Record: params.stage3Record,
+    rolesRows: params.rolesRows,
+    nextState,
+    actorName: params.estudiante,
+  });
+
+  return nextState;
+}
+
+export async function castVotoEtapa3ToSupabase(params: {
+  grupoId?: string | number;
+  grupoNumero: number;
+  codigoGrupo?: string;
+  estudiante: string;
+  rolElegido: Etapa3RolName;
+  currentState: Etapa3StatePayload;
+  stage3Record?: EtapaRecord;
+  rolesRows: RolEtapa3Record[];
+}): Promise<Etapa3StatePayload> {
+  const key = params.estudiante.trim().toLowerCase();
+  if (!key) {
+    throw new Error('Identifícate con tu nombre y rol antes de votar.');
+  }
+
+  const nextVotos: Record<string, Etapa3VoteEntry> = {
+    ...params.currentState.votosPorEstudiante,
+    [key]: {
+      estudiante: params.estudiante.trim(),
+      rolElegido: params.rolElegido,
+      updatedAt: new Date().toISOString(),
+    },
+  };
+
+  const tempState: Etapa3StatePayload = {
+    ...params.currentState,
+    votosPorEstudiante: nextVotos,
+  };
+  const resolved = resolveEtapa3VotingState(tempState, params.rolesRows);
+  const nextState: Etapa3StatePayload = {
+    ...tempState,
+    ganadoraRol: resolved.winnerRol || '',
+  };
+
+  const myRow = params.rolesRows.find(
+    (r) => r.estudiante.trim().toLowerCase() === key
+  );
+  if (myRow?.id) {
+    await supabase
+      .from('roles_etapa3')
+      .update({ voto_rol: params.rolElegido, updated_at: new Date().toISOString() })
+      .eq('id', myRow.id);
+  }
+
+  await persistEtapa3WorkspaceState({
+    grupoId: params.grupoId,
+    grupoNumero: params.grupoNumero,
+    codigoGrupo: params.codigoGrupo,
+    stage3Record: params.stage3Record,
+    rolesRows: params.rolesRows,
+    nextState,
+    actorName: params.estudiante,
+  });
+
+  return nextState;
+}
+
+export async function resetVotosEtapa3ToSupabase(params: {
+  grupoId?: string | number;
+  grupoNumero: number;
+  codigoGrupo?: string;
+  actorName: string;
+  currentState: Etapa3StatePayload;
+  stage3Record?: EtapaRecord;
+  rolesRows: RolEtapa3Record[];
+}): Promise<Etapa3StatePayload> {
+  const roleIds = params.rolesRows
+    .map((r) => r.id)
+    .filter((id): id is string | number => id !== undefined && id !== null);
+
+  if (roleIds.length > 0) {
+    await supabase
+      .from('roles_etapa3')
+      .update({ voto_rol: '', updated_at: new Date().toISOString() })
+      .in('id', roleIds);
+  }
+
+  const nextState: Etapa3StatePayload = {
+    ...params.currentState,
+    votosPorEstudiante: {},
+    ganadoraRol: '',
+  };
+
+  await persistEtapa3WorkspaceState({
+    grupoId: params.grupoId,
+    grupoNumero: params.grupoNumero,
+    codigoGrupo: params.codigoGrupo,
+    stage3Record: params.stage3Record,
+    rolesRows: params.rolesRows,
+    nextState,
+    actorName: params.actorName,
+  });
+
+  return nextState;
+}
+
+export async function sendEtapa3ToProfeToSupabase(params: {
+  grupoId?: string | number;
+  grupoNumero: number;
+  codigoGrupo?: string;
+  estudiante: string;
+  currentState: Etapa3StatePayload;
+  stage3Record?: EtapaRecord;
+  rolesRows: RolEtapa3Record[];
+}): Promise<Etapa3StatePayload> {
+  const cleanStudent = params.estudiante.trim().toLowerCase();
+  const myRole = params.rolesRows.find(
+    (r) => r.estudiante.trim().toLowerCase() === cleanStudent
+  );
+  const isLeader =
+    myRole?.rol_principal === 'LÍDER' || myRole?.rol_extra === 'LÍDER';
+  if (!isLeader) {
+    throw new Error('Solo el estudiante con rol LÍDER puede enviar la Etapa 3 al profe.');
+  }
+
+  const resolved = resolveEtapa3VotingState(params.currentState, params.rolesRows);
+  if (!resolved.allVoted) {
+    throw new Error('Deben votar todos los integrantes antes de enviar al profe.');
+  }
+  if (resolved.isTie || !resolved.winnerRol) {
+    throw new Error('Hay empate en la votación. Desempaten antes de enviar al profe.');
+  }
+
+  const nextState: Etapa3StatePayload = {
+    ...params.currentState,
+    ganadoraRol: resolved.winnerRol,
+    enviadoProfe: true,
+    enviadoPor: params.estudiante.trim(),
+    enviadoFecha: new Date().toISOString(),
+  };
+
+  if (myRole?.id) {
+    await supabase
+      .from('roles_etapa3')
+      .update({ enviado_profe: true, updated_at: new Date().toISOString() })
+      .eq('id', myRole.id);
+  }
+
+  await persistEtapa3WorkspaceState({
+    grupoId: params.grupoId,
+    grupoNumero: params.grupoNumero,
+    codigoGrupo: params.codigoGrupo,
+    stage3Record: params.stage3Record,
+    rolesRows: params.rolesRows,
+    nextState,
+    actorName: params.estudiante,
+    markCompleted: true,
+  });
+
+  return nextState;
 }

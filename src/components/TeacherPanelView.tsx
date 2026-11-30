@@ -36,6 +36,7 @@ import type {
   EvaluacionRecord,
   GrupoRecord,
   PropuestaRecord,
+  RolEtapa3Record,
   SessionUser,
   VotoEtapa2Record,
 } from '../types';
@@ -49,6 +50,7 @@ interface TeacherPanelViewProps {
   evaluaciones: EvaluacionRecord[];
   propuestas: PropuestaRecord[];
   votosEtapa2: VotoEtapa2Record[];
+  rolesEtapa3?: RolEtapa3Record[];
   onRefresh: () => Promise<void>;
   onOpenGroupWorkspace: (selection: {
     grupoId?: string | number;
@@ -74,6 +76,7 @@ export function TeacherPanelView({
   evaluaciones,
   propuestas,
   votosEtapa2,
+  rolesEtapa3 = [],
   onRefresh,
   onOpenGroupWorkspace,
 }: TeacherPanelViewProps) {
@@ -481,6 +484,24 @@ export function TeacherPanelView({
                             : needsConsensus
                             ? ' · Consenso pendiente'
                             : ''}
+                        </div>
+                      );
+                    }
+                    return null;
+                  })()}
+
+                  {(() => {
+                    const gRoles3 = rolesEtapa3.filter((r) =>
+                      matchesGroupScope(r, g.codigo_grupo, g.numero)
+                    );
+                    const stage3Done = gStages.some(
+                      (e) => e.etapa_numero === 3 && e.completada
+                    );
+                    if (stage3Done || gRoles3.length > 0) {
+                      return (
+                        <div className="mt-2 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs text-slate-600 tabular-nums">
+                          Etapa 3 (Hipótesis): {gRoles3.length} roles ·{' '}
+                          {stage3Done ? 'Enviada al profe' : 'En progreso'}
                         </div>
                       );
                     }

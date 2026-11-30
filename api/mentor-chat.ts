@@ -118,6 +118,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       codigoGrupo,
       alumnoNombre,
       borradorTexto,
+      asesorEtapa3,
     } = body;
 
     const cleanMessage = typeof message === 'string' ? message.trim() : '';
@@ -144,9 +145,40 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
         ? borradorTexto.trim().slice(0, 900)
         : 'Todavía no han escrito texto en esta etapa.';
 
+    const isAsesorEtapa3 =
+      Boolean(asesorEtapa3) && typeof asesorEtapa3 === 'object';
+    const asesorCtx = isAsesorEtapa3
+      ? (asesorEtapa3 as {
+          rol?: string;
+          estudiante?: string;
+          preguntaEtapa2?: string;
+          problemaEtapa1?: string;
+          borradorHipotesis?: string;
+        })
+      : null;
+
     const isStageOne = Number(etapaNumero) === 1;
 
-    const systemInstruction = isStageOne
+    const systemInstruction = isAsesorEtapa3 && asesorCtx
+      ? [
+          'Eres el Asesor de Hipótesis de STEAMANOIDE para estudiantes de secundaria (12 a 16 años).',
+          'Tu única tarea es ayudar al estudiante a preparar SU propia hipótesis en formato "Si... entonces... porque..." usando la Pregunta de la Etapa 2 de su grupo.',
+          '',
+          'REGLAS OBLIGATORIAS:',
+          '1. Responde EXCLUSIVAMENTE con exactamente estas 2 partes claras:',
+          '   Consejo: (1 consejo concreto y práctico según su rol para construir la hipótesis)',
+          '   Ejemplo: (1 ejemplo en formato exacto "Si..., entonces..., porque..." basado directamente en la Pregunta de la Etapa 2 del grupo)',
+          '2. Máximo 95 palabras en total. Directo, claro y fácil de leer en celular.',
+          '3. No inventes datos falsos ni agregues saludos largos.',
+          '',
+          'Contexto del estudiante:',
+          `- Estudiante: ${asesorCtx.estudiante || (typeof alumnoNombre === 'string' && alumnoNombre ? alumnoNombre : 'Estudiante')}`,
+          `- Rol en Etapa 3: ${asesorCtx.rol || 'LÍDER'}`,
+          `- Pregunta de la Etapa 2: "${(asesorCtx.preguntaEtapa2 || '').trim() || 'Pendiente por definir'}"`,
+          `- Lo observado en Etapa 1: "${(asesorCtx.problemaEtapa1 || '').trim() || 'Sin resumen de Etapa 1'}"`,
+          `- Borrador actual de su hipótesis: "${(asesorCtx.borradorHipotesis || '').trim() || 'Vacío'}"`,
+        ].join('\n')
+      : isStageOne
       ? [
           'Eres el Tutor Mentor de Asesoría de STEAMANOIDE para estudiantes de secundaria (12 a 16 años).',
           'Tu especialidad es guiar la elección y formulación del problema usando metodologías activas: Aprendizaje Basado en Proyectos (ABP), Design Thinking (Empatizar y Definir) y Aprendizaje por Indagación.',
