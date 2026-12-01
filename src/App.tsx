@@ -1,12 +1,20 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  CheckCircle2,
   Compass,
+  Download,
   GraduationCap,
   Layers,
   LogOut,
   MessageCircle,
+  Upload,
+  X,
 } from 'lucide-react';
 import { getGroupTheme } from './constants/steamConfig';
+import {
+  downloadCompleteBackup,
+  parseAndRestoreBackupFile,
+} from './lib/backupService';
 import {
   createCodedGroupAndEnroll,
   fetchAllWorkspaceData,
@@ -49,6 +57,12 @@ export default function App() {
     rolesEtapa3: [],
   });
   const [loadingData, setLoadingData] = useState<boolean>(true);
+  const [backupBanner, setBackupBanner] = useState<{
+    type: 'success' | 'error';
+    text: string;
+    restored?: boolean;
+  } | null>(null);
+  const restoreInputRef = useRef<HTMLInputElement | null>(null);
 
   const loadWorkspace = useCallback(async () => {
     setLoadingData(true);
@@ -59,6 +73,70 @@ export default function App() {
       setLoadingData(false);
     }
   }, []);
+
+  const handleDownloadBackup = () => {
+    try {
+      const fileName = downloadCompleteBackup({
+        workspace,
+        session,
+        pendingSession,
+        screen,
+        selectedGroupId,
+        selectedGroupNumero,
+        selectedGroupCode,
+      });
+      setBackupBanner({
+        type: 'success',
+        text: `Copia completa descargada: ${fileName}`,
+      });
+    } catch (err: unknown) {
+      setBackupBanner({
+        type: 'error',
+        text:
+          err instanceof Error
+            ? err.message
+            : 'No se pudo generar la copia de respaldo.',
+      });
+    }
+  };
+
+  const handleTriggerRestore = () => {
+    restoreInputRef.current?.click();
+  };
+
+  const handleRestoreFileChange = async (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    try {
+      const restored = await parseAndRestoreBackupFile(file);
+      setWorkspace(restored.workspace);
+      setPendingSession(restored.pendingSession);
+      setSelectedGroupId(restored.selectedGroupId);
+      setSelectedGroupNumero(restored.selectedGroupNumero);
+      setSelectedGroupCode(restored.selectedGroupCode);
+      setScreen(restored.screen);
+      if (restored.session) {
+        setSession(restored.session);
+      }
+      setBackupBanner({
+        type: 'success',
+        restored: true,
+        text: `Copia restaurada (${restored.summary.fecha}): ${restored.summary.gruposCount} grupos, ${restored.summary.alumnosCount} usuarios, ${restored.summary.etapasCount} registros de Etapas 1–7, ${restored.summary.propuestasCount} propuestas y ${restored.summary.evaluacionesCount} rúbricas.`,
+      });
+    } catch (err: unknown) {
+      setBackupBanner({
+        type: 'error',
+        text:
+          err instanceof Error
+            ? err.message
+            : 'No se pudo restaurar la copia seleccionada.',
+      });
+    }
+  };
 
   useEffect(() => {
     void loadWorkspace();
@@ -189,6 +267,37 @@ export default function App() {
   if (!session) {
     return (
       <div className="min-h-screen bg-[#F8FAFC] text-slate-900">
+        <input
+          ref={restoreInputRef}
+          type="file"
+          accept=".json,application/json"
+          onChange={handleRestoreFileChange}
+          className="sr-only"
+        />
+        {backupBanner && (
+          <div className="mx-auto max-w-6xl px-4 pt-4 sm:px-6">
+            <div
+              className={`flex items-center justify-between gap-3 rounded-xl border px-4 py-2.5 text-xs sm:text-sm font-semibold ${
+                backupBanner.type === 'error'
+                  ? 'border-red-200 bg-red-50 text-red-800'
+                  : 'border-emerald-200 bg-emerald-50 text-emerald-900'
+              }`}
+            >
+              <div className="flex items-center gap-2">
+                <CheckCircle2 className="h-4 w-4 shrink-0" />
+                <span>{backupBanner.text}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setBackupBanner(null)}
+                aria-label="Cerrar aviso"
+                className="rounded-lg p-1 hover:bg-black/5"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+        )}
         <LoginView
           grupos={workspace.grupos}
           supabaseStatus={workspace.status}
@@ -199,6 +308,8 @@ export default function App() {
           onJoinGroupByCode={handleJoinGroupByCode}
           onReturningLogin={handleReturningLogin}
           onTeacherLogin={handleTeacherLogin}
+          onDownloadBackup={handleDownloadBackup}
+          onRestoreBackup={handleTriggerRestore}
         />
       </div>
     );
@@ -206,28 +317,57 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-[#F8FAFC] text-slate-900 pb-20 md:pb-10">
-      {/* Top Bar Contract: 3 zones separated by gap-8 */}
-      <header className="sticky top-0 z-30 h-14 border-b border-slate-200 bg-white/95 backdrop-blur-md">
-        <div className="mx-auto flex h-full max-w-6xl items-center justify-between gap-8 px-4 sm:px-6">
-          {/* Zone 1: Brand Wordmark */}
-          <button
-            type="button"
-            onClick={() => {
-              setFocusChatFlag(false);
-              setScreen(session.role === 'teacher' ? 'teacher' : 'workspace');
-            }}
-            className="flex items-center gap-2.5 text-left whitespace-nowrap shrink-0"
-          >
-            <img
-              src="/src/assets/images/steamanoide_emblem_1795758524570.jpg"
-              alt="STEAMANOIDE"
-              referrerPolicy="no-referrer"
-              className="h-8 w-8 rounded-lg border border-slate-200 object-cover"
-            />
-            <span className="font-display text-lg font-extrabold tracking-tight text-slate-900">
-              STEAMANOIDE
-            </span>
-          </button>
+      <input
+        ref={restoreInputRef}
+        type="file"
+        accept=".json,application/json"
+        onChange={handleRestoreFileChange}
+        className="sr-only"
+      />
+
+      {/* Top Bar */}
+      <header className="sticky top-0 z-30 min-h-14 border-b border-slate-200 bg-white/95 backdrop-blur-md">
+        <div className="mx-auto flex min-h-14 max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-2 sm:px-6">
+          {/* Zone 1: Brand Wordmark + Backup / Restore Controls */}
+          <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+            <button
+              type="button"
+              onClick={() => {
+                setFocusChatFlag(false);
+                setScreen(session.role === 'teacher' ? 'teacher' : 'workspace');
+              }}
+              className="flex items-center gap-2.5 text-left whitespace-nowrap shrink-0"
+            >
+              <img
+                src="/src/assets/images/steamanoide_emblem_1795758524570.jpg"
+                alt="STEAMANOIDE"
+                referrerPolicy="no-referrer"
+                className="h-8 w-8 rounded-lg border border-slate-200 object-cover"
+              />
+              <span className="font-display text-lg font-extrabold tracking-tight text-slate-900">
+                STEAMANOIDE
+              </span>
+            </button>
+
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={handleDownloadBackup}
+                className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1 text-xs font-bold text-slate-800 hover:bg-slate-100 whitespace-nowrap"
+              >
+                <Download className="h-3.5 w-3.5 text-slate-700 shrink-0" />
+                <span>Hacer copia de respaldo</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleTriggerRestore}
+                className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-bold text-slate-800 hover:bg-slate-50 whitespace-nowrap"
+              >
+                <Upload className="h-3.5 w-3.5 text-slate-700 shrink-0" />
+                <span>Restaurar copia</span>
+              </button>
+            </div>
+          </div>
 
           {/* Zone 2: Clean Single-Line Nav Links */}
           <nav className="hidden md:flex items-center gap-6 text-sm font-semibold text-slate-600">
@@ -309,6 +449,45 @@ export default function App() {
       </header>
 
       <main>
+        {backupBanner && (
+          <div className="mx-auto max-w-6xl px-4 pt-4 sm:px-6">
+            <div
+              className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-2.5 text-xs sm:text-sm font-semibold ${
+                backupBanner.type === 'error'
+                  ? 'border-red-200 bg-red-50 text-red-800'
+                  : 'border-emerald-200 bg-emerald-50 text-emerald-900'
+              }`}
+            >
+              <div className="flex items-center gap-2">
+                <CheckCircle2 className="h-4 w-4 shrink-0" />
+                <span>{backupBanner.text}</span>
+              </div>
+              <div className="flex items-center gap-2">
+                {backupBanner.restored && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBackupBanner(null);
+                      void loadWorkspace();
+                    }}
+                    className="rounded-lg border border-emerald-300 bg-white px-2.5 py-1 text-xs font-bold text-emerald-900 hover:bg-emerald-100/50"
+                  >
+                    Recargar desde Supabase
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setBackupBanner(null)}
+                  aria-label="Cerrar aviso"
+                  className="rounded-lg p-1 hover:bg-black/5"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
         {!workspace.status.connected && (
           <div className="mx-auto max-w-6xl px-4 pt-5 sm:px-6">
             <SupabaseSetupBanner

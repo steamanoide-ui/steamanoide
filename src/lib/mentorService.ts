@@ -49,6 +49,11 @@ export interface MentorChatRequestPayload {
     problemaEtapa1?: string;
     borradorHipotesis?: string;
   };
+  asesorGeneralEtapa5?: {
+    mode?: 'chat' | 'probar_modelo';
+    resumenEtapas1a4: string;
+    borradorEtapa5?: string;
+  };
 }
 
 export interface MentorChatResponseData {

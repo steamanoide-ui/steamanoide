@@ -36,6 +36,7 @@ import type {
 } from '../types';
 import { Etapa2Workspace } from './Etapa2Workspace';
 import { Etapa3Workspace } from './Etapa3Workspace';
+import { Etapa5AsesorPanel } from './Etapa5AsesorPanel';
 import { SocraticChatPanel } from './SocraticChatPanel';
 
 interface GroupWorkspaceViewProps {
@@ -144,6 +145,10 @@ export function GroupWorkspaceView({
   const stage1Rows = groupEtapas.filter((e) => e.etapa_numero === 1);
   const stage2Record = groupEtapas.find((e) => e.etapa_numero === 2);
   const stage3Record = groupEtapas.find((e) => e.etapa_numero === 3);
+  const stage4Record = groupEtapas.find((e) => e.etapa_numero === 4);
+  const groupRoles3 = rolesEtapa3.filter((r) =>
+    matchesGroupScope(r, activeCode, grupoNumero)
+  );
   const [teacherSelectedStudent, setTeacherSelectedStudent] = useState<string>('');
 
   const targetOwnerName =
@@ -752,6 +757,26 @@ export function GroupWorkspaceView({
             />
           ) : (
             <>
+              {activeStageNum === 5 && (
+                <div className="border-t border-slate-100 pt-5">
+                  <Etapa5AsesorPanel
+                    grupoNumero={grupoNumero}
+                    activeCode={activeCode}
+                    grupoNombre={grupoRecord?.nombre || theme.nombreDefault}
+                    theme={theme}
+                    session={session}
+                    stage1Rows={stage1Rows}
+                    stage2Record={stage2Record}
+                    stage3Record={stage3Record}
+                    stage4Record={stage4Record}
+                    winningProposal={winningProposal}
+                    groupPropuestas={groupPropuestas}
+                    groupRoles3={groupRoles3}
+                    borradorEtapa5={contenido}
+                  />
+                </div>
+              )}
+
               {/* Activities */}
               <div className="border-t border-slate-100 pt-5">
                 <h3 className="mb-3 font-display text-sm font-bold text-slate-900">

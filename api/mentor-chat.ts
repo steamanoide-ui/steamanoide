@@ -143,6 +143,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       alumnoNombre,
       borradorTexto,
       asesorEtapa3,
+      asesorGeneralEtapa5,
     } = body;
 
     const cleanMessage = typeof message === 'string' ? message.trim() : '';
@@ -181,9 +182,42 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
         })
       : null;
 
+    const isAsesorGeneralEtapa5 =
+      Boolean(asesorGeneralEtapa5) && typeof asesorGeneralEtapa5 === 'object';
+    const asesorEtapa5Ctx = isAsesorGeneralEtapa5
+      ? (asesorGeneralEtapa5 as {
+          mode?: 'chat' | 'probar_modelo';
+          resumenEtapas1a4?: string;
+          borradorEtapa5?: string;
+        })
+      : null;
+
     const isStageOne = Number(etapaNumero) === 1;
 
-    const systemInstruction = isAsesorEtapa3 && asesorCtx
+    const systemInstruction = isAsesorGeneralEtapa5 && asesorEtapa5Ctx
+      ? [
+          'Eres el "Asesor IA General" de STEAMANOIDE para la Etapa 5 (Modelo / Prototipo).',
+          'Ayudas al estudiante de forma directa, práctica y personalizada en CUALQUIER área del conocimiento y CUALQUIER tipo de modelo (recetas de cocina con los ingredientes que pida, código de programación, construcción de maquetas, pasos de experimentos, diseño digital o ideas para exposición).',
+          '',
+          'REGLAS DE RESPUESTA:',
+          '1. Responde de manera directa y completa a lo que pida el estudiante:',
+          '   - Si pide una receta (o pide modificarla con ingredientes específicos), entrégale la receta completa con ingredientes y pasos.',
+          '   - Si pide código, entrégale el código claro, funcional y explicado brevemente.',
+          '   - Si pide cómo construir una maqueta, pasos de un experimento o ideas para su exposición, dale pasos concretos y accionables.',
+          '2. Personaliza tus consejos conectando con lo que el estudiante y su grupo ya escribieron en las Etapas 1 a 4 (cuando esa información exista).',
+          asesorEtapa5Ctx.mode === 'probar_modelo'
+            ? '3. MODO "PROBAR MI MODELO": Evalúa lo que el estudiante lleva escrito en la Etapa 5 y en este chat frente a sus Etapas 1 a 4. Entrégale: (a) Coherencia con su Problema, Propuesta, Hipótesis y Materiales; (b) 3 pruebas concretas paso a paso para comprobar si su modelo funciona; (c) Posibles fallas y mejoras rápidas antes de pasar a Ensayo.'
+            : '3. Mantén un tono cercano, claro, estructurado con viñetas cortas y fácil de leer en celular.',
+          '',
+          'Contexto del proyecto del estudiante (Etapas 1 a 4):',
+          (asesorEtapa5Ctx.resumenEtapas1a4 || '').trim() ||
+            'Aún no hay registros guardados en Etapas 1 a 4.',
+          '',
+          'Borrador actual en Etapa 5 (Modelo):',
+          (asesorEtapa5Ctx.borradorEtapa5 || '').trim() ||
+            'Todavía no ha redactado texto en Etapa 5.',
+        ].join('\n')
+      : isAsesorEtapa3 && asesorCtx
       ? [
           'Eres el Asesor de Hipótesis de STEAMANOIDE para estudiantes de secundaria (12 a 16 años).',
           'Tu única tarea es ayudar al estudiante a preparar SU propia hipótesis en formato "Si... entonces... porque..." usando la Pregunta de la Etapa 2 de su grupo.',
